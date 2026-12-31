@@ -9,6 +9,8 @@ export interface MemoryModel {
   name: string;
   rows: Row[];
   relations: Record<string, MemoryModel>;
+  /** Compare text without regard to case, like the default collation of MySQL or SQL Server. */
+  caseInsensitive?: boolean;
 }
 
 const isObject = (value: unknown): value is Row =>
@@ -37,7 +39,8 @@ function matchText(
     : value[test](needle);
 }
 
-function matchField(value: unknown, filter: unknown): boolean {
+function matchField(value: unknown, filter: unknown, caseInsensitive = false): boolean {
+  const text = caseInsensitive ? { mode: 'insensitive' } : (filter as Row);
   if (!isObject(filter)) return compare(value, filter) === 0;
   return Object.entries(filter).every(([operator, operand]) => {
     const order = compare(value, operand);
@@ -61,11 +64,11 @@ function matchField(value: unknown, filter: unknown): boolean {
       case 'lte':
         return comparable && order <= 0;
       case 'contains':
-        return matchText(value, operand as string, filter, 'includes');
+        return matchText(value, operand as string, text, 'includes');
       case 'startsWith':
-        return matchText(value, operand as string, filter, 'startsWith');
+        return matchText(value, operand as string, text, 'startsWith');
       case 'endsWith':
-        return matchText(value, operand as string, filter, 'endsWith');
+        return matchText(value, operand as string, text, 'endsWith');
       case 'mode':
         return true;
       default:
@@ -84,7 +87,7 @@ function matches(model: MemoryModel, row: Row, where: unknown): boolean {
     const relation = model.relations[key];
     if (!relation) {
       if (!(key in row)) throw new Error(`Unknown argument \`${key}\` on ${model.name}.`);
-      return matchField(row[key], filter);
+      return matchField(row[key], filter, model.caseInsensitive);
     }
     const related = row[key];
     if (Array.isArray(related)) {

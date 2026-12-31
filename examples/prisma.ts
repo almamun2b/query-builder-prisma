@@ -189,7 +189,10 @@ export interface QueryLog {
 }
 
 /** A fresh client with its own data. `log` receives every query, like Prisma's query events. */
-export function createClient(log: (query: QueryLog) => void = () => undefined): ExampleClient {
+export function createClient({
+  log = () => undefined,
+  caseInsensitive = false,
+}: { log?: (query: QueryLog) => void; caseInsensitive?: boolean } = {}): ExampleClient {
   const users = Array.from({ length: 48 }, (_, i) => {
     const first = FIRST[i % FIRST.length] ?? '';
     const last = LAST[(i * 3) % LAST.length] ?? '';
@@ -241,9 +244,14 @@ export function createClient(log: (query: QueryLog) => void = () => undefined): 
     action: i % 2 === 0 ? 'login' : 'export',
   }));
 
-  const userModel: MemoryModel = { name: 'user', rows: users, relations: {} };
-  const profileModel: MemoryModel = { name: 'profile', rows: profiles, relations: {} };
-  const postModel: MemoryModel = { name: 'post', rows: posts, relations: {} };
+  const userModel: MemoryModel = { name: 'user', rows: users, relations: {}, caseInsensitive };
+  const profileModel: MemoryModel = {
+    name: 'profile',
+    rows: profiles,
+    relations: {},
+    caseInsensitive,
+  };
+  const postModel: MemoryModel = { name: 'post', rows: posts, relations: {}, caseInsensitive };
   userModel.relations = { profile: profileModel, posts: postModel };
   profileModel.relations = { user: userModel };
   postModel.relations = { author: userModel };

@@ -27,7 +27,7 @@ export async function userPage(id: number) {
 // #endregion include
 
 // #region omit
-/** Everything except secrets (Prisma 6 and later). Combines with include(). */
+/** Everything except secrets (Prisma 6.2 and later). Combines with include(). */
 export function safeUsers() {
   return new QueryBuilder(prisma.user)
     .omit({ passwordHash: true })
