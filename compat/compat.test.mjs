@@ -182,6 +182,27 @@ describe(`Prisma ${major} on ${dialect}`, () => {
     assert.equal(back.meta.nextCursor, '6');
   });
 
+  test('rows that leave the filter between pages do not hide the next ones', async () => {
+    // A batch job: every processed row stops matching, the cursor row included.
+    const done = [];
+    let cursor;
+    for (let page = 0; page < 10; page += 1) {
+      const { data, meta } = await new QueryBuilder(prisma.event)
+        .filter({ kind: 'k' })
+        .sortBy({ sortBy: 'id', sortOrder: 'asc' })
+        .cursorPaginate({ cursor, cursorType: 'bigint', limit: 3 })
+        .executeWithCursor();
+      for (const event of data) {
+        done.push(Number(event.id));
+        await prisma.event.update({ where: { id: event.id }, data: { kind: 'done' } });
+      }
+      cursor = meta.nextCursor;
+      if (cursor === null) break;
+    }
+    await prisma.event.updateMany({ data: { kind: 'k' } });
+    assert.deepEqual(done, [1, 2, 3, 4, 5, 6, 7]);
+  });
+
   test('a unique DateTime column works as cursorField', async () => {
     const make = () => new QueryBuilder(prisma.event).sortBy({ sortBy: 'at', sortOrder: 'asc' });
     const first = await make().cursorPaginate({ cursorField: 'at', limit: 5 }).executeWithCursor();

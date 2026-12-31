@@ -32,7 +32,7 @@ export type IncludeOf<D extends PrismaModelDelegate> = NonNullable<FindManyArgsO
 
 /**
  * `omit` input of the model, derived from the delegate. `never` when the delegate has no `omit`
- * (it became generally available in Prisma 6).
+ * (it became generally available in Prisma 6.2).
  */
 export type OmitOf<D extends PrismaModelDelegate> =
   FindManyArgsOf<D> extends { omit?: infer O } ? NonNullable<O> : never;

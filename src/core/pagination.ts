@@ -202,31 +202,54 @@ export interface CursorPlan {
 }
 
 /**
- * `take`/`cursor`/`skip` for seek pagination:
- * - over-fetches one row (`±(limit + 1)`) to detect the next/previous page,
+ * `take`/`cursor` for seek pagination:
+ * - over-fetches one row to detect the next/previous page,
  * - negative `take` walks backwards,
- * - `skip: 1` excludes the cursor row itself.
- * The cursor value is passed through raw — Prisma accepts strings, numbers
- * and Dates for the cursor field.
+ * - with a cursor, fetches the cursor row too, and {@link buildCursorPage} removes it.
+ *
+ * The usual `skip: 1` is wrong when the cursor row no longer matches the filter (a job was marked
+ * done, a post was unpublished): the database then skips a row nobody has seen. Verified on Prisma
+ * 5, 6 and 7. Fetching the row costs nothing extra - the database reads it either way.
  */
 export function toCursorArgs(plan: CursorPlan): {
   take: number;
   cursor?: Record<string, unknown>;
-  skip?: number;
 } {
   const sign = plan.direction === 'backward' ? -1 : 1;
-  const take = sign * (clampLimit(plan.limit ?? DEFAULT_PAGE_SIZE) + 1);
+  const limit = clampLimit(plan.limit ?? DEFAULT_PAGE_SIZE);
   if (plan.cursor === undefined) {
-    return { take };
+    return { take: sign * (limit + 1) };
   }
-  return {
-    take,
-    cursor: { [plan.cursorField]: plan.cursor },
-    skip: 1,
-  };
+  return { take: sign * (limit + 2), cursor: { [plan.cursorField]: plan.cursor } };
 }
 
-/** Exact edge flags from a strict-mode probe query. */
+/**
+ * Take the cursor row off a fetched window. It can only be the row nearest to the cursor: the first
+ * one walking forward, the last one walking backward. `found` is false when the row no longer
+ * matches the filter or was deleted.
+ */
+export function dropCursorRow<T extends Record<string, unknown>>(
+  rows: T[],
+  cursor: CursorValue | undefined,
+  cursorField: string,
+  direction: CursorDirection,
+): { rows: T[]; found: boolean } {
+  const edge = direction === 'forward' ? rows[0] : rows.at(-1);
+  if (cursor === undefined || !edge || !isSameCursor(edge[cursorField], cursor)) {
+    return { rows, found: false };
+  }
+  return { rows: direction === 'forward' ? rows.slice(1) : rows.slice(0, -1), found: true };
+}
+
+function isSameCursor(value: unknown, cursor: CursorValue): boolean {
+  if (value instanceof Date) {
+    // Two ISO spellings of one instant are the same cursor.
+    return value.getTime() === new Date(cursor as string | number | Date).getTime();
+  }
+  return serializeCursorValue(value) === serializeCursorValue(cursor);
+}
+
+/** Exact edge flags in strict mode. */
 export interface ExactCursorFlags {
   hasNextPage?: boolean | undefined;
   hasPrevPage?: boolean | undefined;
@@ -240,15 +263,15 @@ export interface CursorPageInfo {
   /** Whether a cursor was supplied (i.e. this is not the first page). */
   hadCursor: boolean;
   /**
-   * Probe-derived flags (strict mode); each entry replaces the optimistic
+   * Flags known for certain (strict mode); each entry replaces the optimistic
    * approximation for that edge.
    */
   exactFlags?: ExactCursorFlags | undefined;
 }
 
 /**
- * Slice an over-fetched result set into the page + cursor metadata. `rows` are in the
- * configured sort order (as Prisma returns them for both directions) and so is `data`.
+ * Slice an over-fetched result set (without the cursor row) into the page + cursor metadata.
+ * `rows` are in the configured sort order (as Prisma returns them for both directions) and so is `data`.
  */
 export function buildCursorPage<T extends Record<string, unknown>>(
   rows: T[],

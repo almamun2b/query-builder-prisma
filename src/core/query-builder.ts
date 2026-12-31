@@ -37,6 +37,7 @@ import {
   coerceCursor,
   clampPage,
   toNumber,
+  dropCursorRow,
   toCursorArgs,
   toOffsetArgs,
   withTieBreaker,
@@ -401,9 +402,8 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
    *   to be the sort column: keep `id` and sort by anything. When the sort does not contain it,
    *   it is appended as a tie-breaker, so rows with equal sort values are never skipped or
    *   repeated.
-   * - `strict` spends one extra 1-row probe query to make `hasNextPage` /
-   *   `hasPrevPage` exact instead of optimistic when the cursor row was deleted or no longer
-   *   matches the filters.
+   * - `strict` makes `hasNextPage`/`hasPrevPage` exact even when the cursor row was deleted or no
+   *   longer matches the filters. Only then does it spend one extra 1-row query.
    *
    * Takes precedence over {@link paginate} when both are set.
    */
@@ -489,7 +489,7 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
   }
 
   /**
-   * Leaves fields out with Prisma `omit` (Prisma 6 and later): the result type loses exactly those
+   * Leaves fields out with Prisma `omit` (Prisma 6.2 and later): the result type loses exactly those
    * fields. Combines with `.include()`; clears any active `.select()`, because Prisma rejects
    * the two together.
    *
@@ -540,8 +540,8 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
 
   /**
    * The fully assembled `findMany` args. Useful for debugging or for the passthrough
-   * `prisma.user.findMany(qb.buildArgs())`. In cursor mode `take` is one row more than the page
-   * size: that row tells {@link executeWithCursor} whether another page exists.
+   * `prisma.user.findMany(qb.buildArgs())`. In cursor mode the args fetch more than the page: the
+   * cursor row and one look-ahead row, which {@link executeWithCursor} takes off again.
    */
   buildArgs(): BuiltArgsOf<D, TArgs> {
     return this.compose(this.currentPaging()) as BuiltArgsOf<D, TArgs>;
@@ -553,13 +553,13 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
    * Tip: for 100% Prisma-native inference you can always run the passthrough
    * `prisma.user.findMany(qb.buildArgs())` — same args, Prisma's own overloads.
    *
-   * Throws when cursor pagination is configured: the raw rows would include the one-row
-   * over-fetch. Use {@link executeWithCursor}.
+   * Throws when cursor pagination is configured: the raw rows would include the rows fetched
+   * around the page. Use {@link executeWithCursor}.
    */
   async execute(): Promise<FindResultOf<D, TArgs>> {
     if (this.cursorActive) {
       throw new Error(
-        'execute() would return one row more than the page: this builder has cursor pagination ' +
+        'execute() would return more rows than the page: this builder has cursor pagination ' +
           'configured via cursorPaginate(). Use executeWithCursor() instead.',
       );
     }
@@ -660,49 +660,48 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
   async executeWithCursor(): Promise<{ meta: CursorMeta; data: FindResultOf<D, TArgs> }> {
     const paging = this.cursorPaging();
     this.assertCursorFieldProjected(paging.field);
-    const hadCursor = paging.cursor !== undefined;
     const mainArgs = this.compose(paging);
+    const fetched = (await this.callFindMany(mainArgs)) as Record<string, unknown>[];
+    const { rows, found } = dropCursorRow(fetched, paging.cursor, paging.field, paging.direction);
 
-    // Strict mode spends one extra 1-row probe query to make the optimistic opposite edge exact.
-    // The page starts right after (or before) the cursor row, so the opposite page exists when any
-    // row lies AT or beyond the cursor: the probe seeks from the cursor away from the page and does
-    // not skip the cursor row itself. It is the main query with the seek replaced, so it inherits
-    // `where`, `orderBy` and `distinct` from every source, fetches only the cursor field and runs
-    // in parallel.
-    let probeArgs: Record<string, unknown> | undefined;
-    if (paging.strict && hadCursor) {
-      probeArgs = {
-        ...mainArgs,
-        take: paging.direction === 'forward' ? -1 : 1,
-        cursor: { [paging.field]: paging.cursor },
-        select: { [paging.field]: true },
-      };
-      delete probeArgs.skip;
-      delete probeArgs.include;
-      delete probeArgs.omit;
-    }
-
-    const [rows, probe] = await Promise.all([
-      this.callFindMany(mainArgs) as Promise<Record<string, unknown>[]>,
-      probeArgs ? (this.callFindMany(probeArgs) as Promise<unknown[]>) : undefined,
-    ]);
-
+    // On the side the cursor came from, a page exists for certain when the cursor row itself still
+    // matches. Only when it does not (deleted, or filtered out since) is one more query needed.
     let exactFlags: ExactCursorFlags | undefined;
-    if (probe) {
-      const hasEdgeRow = probe.length > 0;
+    if (paging.strict && paging.cursor !== undefined) {
+      const exists = found || (await this.hasRowsBehindCursor(mainArgs, paging));
       exactFlags =
-        paging.direction === 'forward' ? { hasPrevPage: hasEdgeRow } : { hasNextPage: hasEdgeRow };
+        paging.direction === 'forward' ? { hasPrevPage: exists } : { hasNextPage: exists };
     }
 
     const { data, meta } = buildCursorPage(rows, {
       limit: paging.limit ?? DEFAULT_PAGE_SIZE,
       direction: paging.direction,
       cursorField: paging.field,
-      hadCursor,
+      hadCursor: paging.cursor !== undefined,
       exactFlags,
     });
 
     return { meta, data: data as unknown as FindResultOf<D, TArgs> };
+  }
+
+  /**
+   * Strict-mode probe: one row from the cursor, away from the page. It is the main query with the
+   * seek replaced, so it inherits `where`, `orderBy` and `distinct` from every source, and it
+   * fetches only the cursor field.
+   */
+  private async hasRowsBehindCursor(
+    mainArgs: Record<string, unknown>,
+    paging: CursorPaging,
+  ): Promise<boolean> {
+    const probeArgs: Record<string, unknown> = {
+      ...mainArgs,
+      take: paging.direction === 'forward' ? -1 : 1,
+      select: { [paging.field]: true },
+    };
+    delete probeArgs.include;
+    delete probeArgs.omit;
+    const rows = (await this.callFindMany(probeArgs)) as unknown[];
+    return rows.length > 0;
   }
 
   /** The pagination the builder is configured for, if any (state is read, never written). */
@@ -764,9 +763,6 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
       }
       if (cursorArgs.cursor) {
         args.cursor = cursorArgs.cursor;
-      }
-      if (cursorArgs.skip !== undefined) {
-        args.skip = cursorArgs.skip;
       }
     } else if (paging?.kind === 'offset') {
       // Offset mode owns skip/take; a raw `custom({ cursor })` must not seek on top of them.
