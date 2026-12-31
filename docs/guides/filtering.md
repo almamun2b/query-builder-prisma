@@ -1,146 +1,95 @@
 ---
-description: 'Dynamic filtering, range queries and case-insensitive search for Prisma that strip undefined values and respect each database.'
+title: 'Dynamic filters and case-insensitive search in Prisma'
+description: 'Build a Prisma where object from optional parameters with search, filter, range and where. undefined is ignored, null is kept, everything is AND-ed.'
 ---
 
-# Filtering and search in Prisma
+# Filtering and search
 
-Four chain methods add conditions to the query. They are additive: every
-condition you add is AND-ed with the others in the final `where`. All of them
-strip `undefined` values, so optional inputs (query params, DTO fields) are
-safe to pass directly.
+Four methods add conditions. They are combined with AND.
 
-```ts
-import { QueryBuilder } from 'query-builder-prisma';
-
-new QueryBuilder(prisma.user)
-  .search({ searchText: q, fields: ['email', 'username'] }) // OR across fields
-  .filter({ role, status }) // equality / operators
-  .range({ createdAt: { from, to } }) // gte / lte
-  .where({ role: { in: ['ADMIN', 'EDITOR'] } }); // full typed where
-// → all four AND-ed into one `where`
-```
-
-## `.search()` — case-insensitive text search
+| Method     | Use it for                            | Prisma condition    |
+| ---------- | ------------------------------------- | ------------------- |
+| `search()` | one text in any of several fields     | `OR` of `contains`  |
+| `filter()` | equality and operators on fields      | the object you pass |
+| `range()`  | from/to bounds                        | `gte`, `lte`        |
+| `where()`  | anything else, relations, `OR`, `NOT` | the object you pass |
 
 ```ts
-search(params: { searchText?: string | undefined; fields: WhereKeyOf<D>[] }): this
+new QueryBuilder(prisma.user, { dialect: 'postgresql' })
+  .search({ searchText: 'ada', fields: ['email', 'name'] })
+  .filter({ role: 'ADMIN', status: undefined })
+  .range({ createdAt: { from: new Date('2026-01-01') } })
+  .buildArgs();
+
+// { where: { AND: [
+//     { OR: [{ email: { contains: 'ada', mode: 'insensitive' } },
+//            { name: { contains: 'ada', mode: 'insensitive' } }] },
+//     { role: 'ADMIN' },
+//     { createdAt: { gte: 2026-01-01T00:00:00.000Z } },
+// ] } }
 ```
 
-Adds a `contains` condition per field, wrapped in an `OR`:
+## search
+
+Matches rows where **any** field contains the text. Spaces around the text are removed, and an empty text
+adds no condition.
+
+- Fields must be strings in the database. Reach a to-one relation with a dot path: `'profile.bio'`.
+- Case is ignored when the [dialect](./dialects.md) is set correctly.
+- A value that is not a string, such as the array from `?q=a&q=b`, throws a `QueryInputError`.
+- On SQL databases `%` and `_` in the text match any characters, because Prisma does not escape them.
+
+For large tables, read about [text search and indexes](./performance.md#text-search).
+
+## filter
+
+Takes the same object as Prisma's `where`, with `undefined` allowed for every key:
 
 ```ts
-.search({ searchText: 'ada', fields: ['email', 'username'] })
-// where: { OR: [{ email: { contains: 'ada' } }, { username: { contains: 'ada' } }] }
+.filter({ status: 'ACTIVE', views: { gte: 100 }, deletedAt: null })
 ```
 
-Behavior:
+`undefined` is dropped at the top level. `null` means "is null".
 
-- **Empty / whitespace-only `searchText` adds no condition** — safe to forward
-  `params.get('q') ?? undefined` from a request.
-- **Dialect-aware `mode`.** On PostgreSQL, CockroachDB and MongoDB the builder
-  emits `{ contains: text, mode: 'insensitive' }`. On MySQL, MariaDB and
-  SQL Server it emits the bare `contains` and relies on the database's default
-  collation, which is already case-insensitive there. On SQLite the bare
-  `contains` is ASCII-case-sensitive — Prisma accepts no `mode` there, so there
-  is no alternative. See [Dialects](./dialects.md).
-- Pass **scalar string fields only**. A relation key compiles (the type is a
-  string key) but Prisma rejects it at runtime.
-- Each `OR` arm gets its own match object — no shared references.
+::: danger Request values can hold operators
+`filter({ role: req.query.role })` compiles, but Express turns `?role[not]=ADMIN` into
+`{ not: 'ADMIN' }`. [Validate first](../examples/validation.md#check-filter-values).
+:::
 
-## `.filter()` — equality and operator filters
-
-```ts
-filter(filters: FilterInput<D>): this
-```
-
-Accepts a partial Prisma `where` object. `undefined` values are stripped, so
-optional request fields can be forwarded as-is:
-
-```ts
-// GET /users?status=ACTIVE&role=ADMIN
-.filter({ status: req.query.status, role: req.query.role, deletedAt: undefined })
-// → where: { status: 'ACTIVE', role: 'ADMIN' }   (deletedAt dropped)
-```
-
-`FilterInput<D>` allows every `where` key with possibly-`undefined` values —
-it exists exactly so you never need `?? undefined` gymnastics or manual
-cleanup. Keys named `__proto__`, `constructor` or `prototype` throw
-(`Refused key "…"`) rather than being written or silently dropped, which
-hardens builders fed from parsed JSON.
-
-## `.range()` — `gte`/`lte` bounds
-
-```ts
-range(ranges: Record<string, RangeInput>): this
-```
-
-Each key maps to `{ from?, to? }` bounds (`RangeBound` = string | number |
-Date). A field is only added when at least one bound is present:
+## range
 
 ```ts
 .range({
-  createdAt: { from: new Date('2026-01-01'), to: new Date('2026-02-01') },
-  'avatar.size': { from: 100 },               // dot path → { avatar: { size: { gte: 100 } } }
-  deletedAt: { from: undefined, to: undefined } // both missing → no condition
+  createdAt: { from: start, to: end }, // gte and lte
+  'profile.followers': { from: 100 }, // to-one relation
 })
 ```
 
-Behavior:
+A bound that is `undefined` or `null` is skipped. Bounds can be numbers, bigints, strings or dates.
 
-- **Dot paths reach to-one relations and nested objects** — `'avatar.size'`
-  expands to `{ avatar: { size: { gte: ... } } }`.
-- **To-many relations need `.where()` or `.custom()`** — use Prisma's relation
-  filters directly: `.where({ posts: { some: { rating: { gte: 4 } } } })`.
-- Bounds left `undefined` are skipped; a path with a dangerous key
-  (`__proto__`/`constructor`/`prototype`) throws.
+## where
 
-## `.where()` — the full typed `where`
-
-```ts
-where(condition: WhereOf<D>): this
-```
-
-For everything the convenience methods don't cover — relation filters, `NOT`,
-`in`, `null` checks — with the complete Prisma `where` type for your model:
+The full Prisma condition, typed for your model:
 
 ```ts
 .where({
-  OR: [{ verified: true }, { email: { endsWith: '@company.dev' } }],
+  OR: [{ status: 'SUSPENDED' }, { name: null }],
   posts: { some: { status: 'PUBLISHED' } },
 })
 ```
 
-`undefined` values at the top level are stripped, like `.filter()`.
+## Conditions that always apply
 
-## How conditions combine
-
-At build time all conditions are folded into a single `where`:
-
-1. A seeded `initialArgs.where` (constructor option) comes first.
-2. Every condition from `.search()`, `.filter()`, `.range()`, `.where()` is
-   AND-ed in call order.
-3. `.custom({ where })` is AND-ed with all of the above — it never replaces
-   the seed or earlier conditions.
-
-A single condition is used as-is; multiple conditions are wrapped as
-`{ AND: [...] }`, which Prisma treats identically.
+`initialArgs.where` comes first and cannot be replaced, not even by `custom({ where })`:
 
 ```ts
-const qb = new QueryBuilder(prisma.user, {
-  initialArgs: { where: { deletedAt: null } }, // safety seed
-})
-  .filter({ role: 'ADMIN' })
-  .custom({ where: { verified: true } });
-
-// → where: { AND: [{ deletedAt: null }, { role: 'ADMIN' }, { verified: true }] }
+new QueryBuilder(prisma.user, { initialArgs: { where: { deletedAt: null } } });
 ```
 
-The seed is protected: a later `.custom({ where })` merges with it instead of
-replacing it, so safety filters like soft-delete or tenant scoping cannot be
-lost. See [Advanced patterns](./advanced.md).
+See [Soft delete and tenants](../examples/multi-tenant.md).
 
 ## Related
 
-- [Sorting](./sorting.md) — order the filtered results
-- [Advanced patterns](./advanced.md) — `custom()`, seeding, hardening
-- [QueryBuilder API](../api/query-builder.md#search)
+- [Search and filter examples](../examples/search-and-filter.md)
+- [API: search](../api/query-builder.md#search), [filter](../api/query-builder.md#filter),
+  [range](../api/query-builder.md#range), [where](../api/query-builder.md#where)

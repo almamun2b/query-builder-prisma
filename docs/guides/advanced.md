@@ -1,155 +1,91 @@
 ---
-description: 'Advanced query-builder-prisma patterns: initialArgs safety seeds, custom args, cloning builders and one builder per query.'
+title: 'Advanced query-builder-prisma patterns'
+description: 'Raw findMany options with custom, permanent conditions with initialArgs, clone for shared queries, strict numbers, client extensions and security notes.'
 ---
 
-# Advanced patterns for the Prisma query builder
+# Advanced patterns
 
-## `.custom()` — raw args, safely merged
+## custom: any other findMany option
 
 ```ts
-custom(args: FindManyArgsOf<D>): this
+.custom({ distinct: ['tenantId'] })
 ```
 
-`.custom()` accepts anything `findMany` accepts — `distinct`, `cursor`, extra
-options, a `where` — with full delegate-derived typing. It is the escape hatch
-that stays inside the builder's assembly rules:
+- A `where` is AND-ed with the others.
+- Methods such as `sortBy()` and `select()` beat the same option in `custom()`, in any order.
+- `undefined` never overwrites an earlier value.
 
-- **Explicit methods always win.** `.select()` beats `custom({ select })`,
-  `.paginate()`/`.cursorPaginate()` beat `custom({ take })`,
-  `.sortBy()`/`.orderBy()` beat `custom({ orderBy })` — regardless of call
-  order. A projection always resolves to a single key (explicit `.select()` >
-  explicit `.include()` > `custom`/`initialArgs` `select` > their `include`), so
-  `select` and `include` are never sent together.
-- **`where` is AND-ed, never replaced.** A custom `where` merges with the
-  `initialArgs` seed and any previous custom `where`. Successive calls may
-  nest `{ AND: [...] }` groups; Prisma treats that identically.
-- **`undefined` is stripped at any depth.** A later
-  `custom({ distinct: undefined })` cannot overwrite an earlier value.
-- **Dangerous keys throw.** Keys named `__proto__`, `constructor` or
-  `prototype` raise `Refused key "…"` — never written, and never silently
-  dropped (that would widen the query). Relevant when args are assembled from
-  parsed JSON.
+## initialArgs: permanent conditions
 
 ```ts
-new QueryBuilder(prisma.user)
-  .filter({ role: 'ADMIN' }) // explicit method…
-  .custom({
-    distinct: ['email'],
-    where: { verified: true }, // …still applies alongside this
-  })
-  .custom({ distinct: undefined }); // cannot erase the value above
-// → findMany({ where: { AND: [{ role: 'ADMIN' }, { verified: true }] },
-//             distinct: ['email'] })
+export const activeUsers = () =>
+  new QueryBuilder(prisma.user, { initialArgs: { where: { deletedAt: null } } });
 ```
 
-## `initialArgs` — a safety seed
+`where` cannot be removed by a later call. Other options in `initialArgs` are defaults that methods override.
 
-The constructor's `initialArgs` seeds every query built from that instance.
-Its `where` is AND-ed **in front of** everything else and can never be
-replaced by later calls — use it for filters that must hold no matter what the
-rest of the chain does:
+## clone: branch a query
 
 ```ts
-// Soft delete + tenant scoping, enforced at the factory level
-export function userQueryBuilder(tenantId: string) {
-  return (delegate: typeof prisma.user) =>
-    new QueryBuilder(delegate, {
-      dialect: 'postgresql',
-      initialArgs: { where: { deletedAt: null, tenantId } },
-    });
-}
-
-// Every query from here carries the seed — even ones that call .custom({ where })
-const qb = userQueryBuilder('t_42')(prisma.user).filter({ role: 'ADMIN' });
+const base = new QueryBuilder(prisma.user).filter({ tenantId });
+const [total, admins] = await Promise.all([
+  base.count(),
+  base.clone().filter({ role: 'ADMIN' }).count(),
+]);
 ```
 
-Any non-`where` keys in `initialArgs` seed the same slots `.custom()` merges
-into, with the same precedence rules (explicit methods win).
+`select()`, `include()` and `omit()` copy by themselves.
 
-## `strictNumbers` — throw instead of clamp
+## A reusable factory
 
-By default out-of-range pagination numbers are clamped
-([Offset pagination → Clamping](./pagination.md#clamping-and-limits)).
-`strictNumbers: true` converts every clamp into a thrown `Error`:
-
-- `limit` outside `[1, 1000]` or non-finite → throws
-- page below 1 or non-finite → throws
-- a computed `skip` beyond `100_000` → throws, **before** the `COUNT` query
-  goes out in `executeWithMeta()`
+Collect your defaults in one function instead of repeating them:
 
 ```ts
-const qb = new QueryBuilder(prisma.user, { strictNumbers: true });
+import { QueryBuilder, type PrismaModelDelegate } from 'query-builder-prisma';
+
+export const query = <D extends PrismaModelDelegate>(delegate: D) =>
+  new QueryBuilder(delegate, { dialect: 'postgresql', strictNumbers: true });
+
+query(prisma.user).filter({ role: 'ADMIN' }); // fully typed
 ```
 
-Guideline: clamp (default) on public endpoints fed by users; `strictNumbers`
-on internal surfaces where a bad number is a bug you want surfaced.
+Prefer this to a subclass: `select()` returns a plain `QueryBuilder`, without the methods of your class.
 
-## One builder per query
+## Transactions and client extensions
 
-The builder accumulates conditions as **instance state**. Sharing an instance
-across concurrent requests mixes conditions between them. Instances are cheap
-— create one where you query, never at module scope, never as a singleton:
+The builder works with every delegate that has `findMany` and `count`:
 
 ```ts
-// ✗ module scope — shared by every request
-export const qb = new QueryBuilder(prisma.user);
-
-// ✓ created per request, inside the handler
-app.get('/users', async (req, res) => {
-  const users = await new QueryBuilder(prisma.user)
-    .filter({ status: req.query.status })
-    .executeWithMeta();
-  res.json(users);
+await prisma.$transaction(async (tx) => {
+  const rows = await new QueryBuilder(tx.order).filter({ status: 'OPEN' }).execute();
+  // …
 });
+
+const extended = prisma.$extends(/* … */);
+new QueryBuilder(extended.user).execute(); // computed fields are typed
 ```
 
-`.select()`, `.include()` and a `.custom()` call that carries a
-`select`/`include` return a **new builder** (the result type changes, so the
-original must not alias it); use `clone()` to branch a shared base query. All
-other chain methods mutate and return the same builder.
+A read replica works the same way: pass `replica.user`.
 
-Never pass a builder instance across a server/client boundary or into a
-cache — it holds the delegate. Framework-specific wiring (Next.js, NestJS,
-Express, edge runtimes):
-[Framework recipes](../framework-recipes.md).
-
-## `buildArgs()` — debugging and passthrough
-
-`buildArgs()` returns the fully assembled `findMany` args without executing:
+## Debugging
 
 ```ts
-const qb = new QueryBuilder(prisma.user)
-  .filter({ status: 'ACTIVE' })
-  .paginate({ page: 1, limit: 20 })
-  .select({ id: true });
-
-console.log(qb.buildArgs());
-// { where: { status: 'ACTIVE' }, take: 20, skip: 0, select: { id: true } }
+console.dir(query.buildArgs(), { depth: null });
 ```
 
-Two uses:
+## Security
 
-1. **Debugging** — log exactly what would be sent.
-2. **Passthrough** — `prisma.user.findMany(qb.buildArgs())` runs the same
-   query with Prisma's own 100%-exact type inference. See
-   [Projections](./projections.md#the-passthrough-100-prisma-native-inference).
-
-## Security posture
-
-For builders fed from untrusted input (parsed JSON bodies, query strings):
-
-- `undefined` values are stripped, so missing fields are inert.
-- Keys `__proto__`, `constructor`, `prototype` throw in `.custom()`,
-  `.filter()`, `.where()` and dot-path expansion — prototype pollution via
-  computed keys is not possible through builder-built objects, and a refused
-  filter fails the request instead of widening the query.
-- Pagination numbers are clamped (or throw under `strictNumbers`), so
-  unbounded `skip`/`take` cannot reach the database.
-- The builder only ever calls `findMany` and `count` on the delegate you hand
-  it — it cannot escalate to other operations.
+- **Filter values**: validate them. `filter()` accepts operators, so an object from a query string changes
+  the meaning of the filter. See [Validation](../examples/validation.md).
+- **Sort fields**: pass `allowed`.
+- **Other field names** in `range()`, `search()` and `cursorField`: take them from your code only.
+- **Keys** named `__proto__`, `constructor` or `prototype` are refused with an error.
+- **Page sizes** are limited to 1,000 rows and 100,000 skipped rows.
+- **SQL injection** is not possible through the builder. It passes values to Prisma, which sends them as
+  parameters.
+- **Cursors** are ordinary ids, not secrets. Permissions belong in the conditions of the query.
 
 ## Related
 
-- [Behavior contracts](https://github.com/almamun2b/query-builder-prisma/blob/main/README.md#behavior-contracts) — the normative list
-- [Framework recipes](../framework-recipes.md) — per-framework wiring
-- [QueryBuilder API — custom](../api/query-builder.md#custom)
+- [Behavior contracts](../behavior-contracts.md)
+- [Known limitations](../known-limitations.md)

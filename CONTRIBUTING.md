@@ -1,9 +1,18 @@
 # Contributing
 
-Short version: **`npm run verify` green = the bar.** It runs lint → typecheck →
-test → build, the same gate CI runs on Node 22/24. A change is not done until
-it is green, with **zero Prisma installed and no database running** — that is
-the standing proof of the zero-coupling design, not an accident.
+`npm run verify` must be green. It runs lint, type checks, tests and the build, with **no Prisma and no
+database**: that is the proof that the package does not depend on Prisma.
+
+Changes to pagination, search or result types also need the compatibility suite, which uses real clients:
+
+```bash
+npm run build
+cd compat
+node setup.mjs 7 sqlite   # or 5, 6
+npm test
+```
+
+CI runs it for Prisma 5, 6 and 7 on SQLite and PostgreSQL.
 
 ## Before you change code
 
@@ -31,6 +40,10 @@ Read [AGENTS.md](./AGENTS.md) (rules + review checklist) and
 - `test/unit/` — runtime behavior against recorded fake delegates;
   `test/types/` — compile-time projection shapes. Fixtures in
   `test/helpers/fake-delegate.ts` are hand-written and Prisma-free on purpose.
+- `examples/` — the code of the documentation, run by `test/examples/`; `examples/frameworks/` has its own
+  dependencies.
+- `compat/` — the built package against real Prisma clients. Own dependencies, never in the root package.
+- `docs/` — the documentation site (`npm run docs:dev`). Its pages import code from `examples/`.
 - `dist/` is build output, never source — don't edit or import from it.
 
 Docs are single-sourced: design in ARCHITECTURE.md, working rules in AGENTS.md,
@@ -62,8 +75,15 @@ feat!: / BREAKING CHANGE:    for breaking changes
 | ------------------------------------- | ---------------------------------- |
 | `fix:`, `perf:`, `revert:`            | patch                              |
 | `feat:`                               | minor                              |
-| `feat!:` or `BREAKING CHANGE:` footer | major                              |
+| `feat!:` or `BREAKING CHANGE:` footer | minor while on 0.x                 |
 | `docs:`, `chore:`, `ci:`, `test:`, …  | no release                         |
+
+**The type decides whether users get your change.** A commit that touches `src/` and is typed `docs:` or
+`chore:` is not released. That happened after 0.3.2, so CI now fails when a pull request changes `src/` without a
+releasing commit.
+
+**Squash merging** replaces your commits with the pull request title, and then the title must carry the type
+(`fix: …`). With a merge commit, the individual commits count.
 
 Enforcement is local: husky hooks (installed automatically by the `prepare`
 script) run Prettier, typecheck and lint on `pre-commit`, commitlint on
@@ -74,10 +94,10 @@ Scope is free-form (`feat(dialects): …`); the type is what matters.
 
 ## Releases
 
-`prepublishOnly` runs the verify gate; the `release-gate` agent additionally
-checks the tarball file list, coupling sweep, scope drift, and the
-known-limitations review. Semver applies to the `src/index.ts` exports plus the
-README behavior contracts.
+Merging to `main` releases: the workflow verifies the code, then semantic-release computes the version from the
+commits, pushes the `v*` tag, publishes to npm with provenance and creates the GitHub release. Nobody runs
+`npm publish`. `package.json` on `main` is not bumped: the latest tag is the version. Semver applies to the
+exports of `src/index.ts` and to the README behavior contracts.
 
 ### One-time npm setup (trusted publishing, no token)
 
@@ -115,15 +135,34 @@ Requirements already met by the workflow: `permissions: id-token: write`, a
 GitHub-hosted runner, Node 24 (npm >= 11.6.2), and `repository.url` in
 `package.json` matching this GitHub repo.
 
-### Troubleshooting a failed release
+### When a release fails
 
-- `OIDC token exchange ... failed` / `ENEEDAUTH` / `E404` on publish: the
-  trusted-publisher fields on npm do not match (owner, repo, or workflow file
-  name). Fix them on npmjs.com and re-run the workflow from the Actions tab
-  (`workflow_dispatch`).
-- "Have you granted the `id-token: write` permission": the workflow
-  `permissions` block lost `id-token: write`.
-- Renaming `release.yml` (or moving the repo) silently breaks publishing until
-  the trusted publisher is updated to the new name.
-- `E400 Cannot publish over previously published version`: see the burned 1.x
-  runbook in `AGENTS.md`.
+First look at which step failed.
+
+**Verify, package lint or smoke test.** Nothing was tagged or published. Fix it in a pull request, or re-run the
+workflow from the Actions tab if it was a network problem.
+
+**`semantic-release`, after it pushed the tag.** The tag exists, npm does not have the version, and a re-run says
+"no relevant changes". Check first:
+
+```bash
+npm view query-builder-prisma versions
+```
+
+- _The version is on npm:_ only a later step failed. Create the GitHub release from the tag by hand.
+- _The version is not on npm:_ fix the cause (below), then merge any `fix:` commit. The next version contains
+  everything, and the failed number stays unused. This is the simple way out.
+- If the number matters, delete the tag that never reached npm and re-run the workflow. This is the only case in
+  which a `v*` tag may be deleted.
+
+  ```bash
+  git push origin :refs/tags/vX.Y.Z
+  ```
+
+Common causes:
+
+- `OIDC token exchange ... failed`, `ENEEDAUTH` or `E404` on publish: the trusted-publisher fields on npm do not
+  match (owner, repository or workflow file name).
+- "Have you granted the `id-token: write` permission": the workflow lost that permission.
+- Renaming `release.yml` or moving the repository breaks publishing until the trusted publisher is updated.
+- `E400 Cannot publish over previously published version`: see the burned 1.x versions in `AGENTS.md`.

@@ -6,26 +6,28 @@
 
 ## The load-bearing idea
 
-Prisma has churned almost every surface it has — import paths (v7), the type
-utilities (v8), the engine. The one thing it has kept stable and documented since v2
-is the **model-delegate call shape**:
+Prisma has churned almost every surface it has: import paths (v7), the type utilities, the engine. From
+version 2 to 7 it kept one thing stable, the **model-delegate call shape**:
 
 ```
-model.findMany({ where, orderBy, skip, take, select, include, cursor, distinct })
+model.findMany({ where, orderBy, skip, take, select, include, omit, cursor, distinct })
 model.count({ where })
 ```
 
-This package speaks _only_ that shape — at runtime and at the type level — and
-imports nothing else from Prisma. Every architectural rule below exists to protect
-that decision. A change that weakens it is wrong regardless of how reasonable it
-looks locally.
+This package speaks _only_ that shape, at runtime and at the type level, and imports nothing else from
+Prisma. Every architectural rule below exists to protect that decision. A change that weakens it is wrong
+regardless of how reasonable it looks locally.
+
+**Prisma 8 removed that shape.** Its collections have `where().orderBy().limit().all()` and no `findMany`, so this
+package supports Prisma 5, 6 and 7 only. Do not claim more than `compat/` tests. The design for an adapter is
+in [docs/AUDIT.md](./docs/AUDIT.md).
 
 ## System view
 
 ```
               your application
     new QueryBuilder(prisma.user, { dialect? })
-                  │  any delegate object, any Prisma version
+                  │  any delegate with findMany + count
                   ▼
     ┌─────────────────────────────────────┐
     │  core/query-builder.ts              │ ◀── fluent chain mutates state
@@ -40,7 +42,7 @@ looks locally.
     └─────────┬──────────┘  └────────────────────────┘
               │  delegate.findMany({...}) / delegate.count({ where })
               ▼
-    any object with the delegate call shape — Prisma 5/6/7/8, future majors,
+    any object with the delegate call shape — Prisma 5/6/7 (tested in compat/),
     or a hand-written fake (which is how the test suite proves decoupling)
 ```
 
@@ -115,9 +117,11 @@ anything not re-exported there does not exist for consumers.
    (methods, the `initialArgs` seed, `.custom({ where })`).
 3. An execute path runs the delegate call(s): `execute`, `first`/`firstOrThrow`,
    `count`, `executeWithMeta` (offset; `count` + `findMany` in parallel),
-   `executeWithCursor` (over-fetches one row to detect the next/previous page;
-   `buildCursorPage` drops it - the last row going forward, the first row going
-   backward, because Prisma returns negative-`take` rows in `orderBy` order too).
+   `executeWithCursor`. The last one fetches one look-ahead row to detect the next page and, with a cursor, the
+   cursor row itself. `dropCursorRow` removes that row **by value** (never `skip: 1`: when the row no longer matches
+   the filter, a skip would eat its successor) and `buildCursorPage` drops the look-ahead row. A cursor sort
+   always ends in the unique cursor field (`withTieBreaker`): without a total order Prisma reads without a
+   `LIMIT` and rows get lost. `strict` probes with one more row only when the cursor row is gone.
 
 Cursor mode wins over offset mode when both are configured.
 
@@ -136,25 +140,20 @@ Cursor mode wins over offset mode when both are configured.
 
 ## The type engine in one page
 
-- `RowElementOf<D>` extracts one row from `Awaited<ReturnType<D['findMany']>>`.
-- `ApplySelect<Row, S>` keeps the truthy keys of `S`. A key on the row is
-  projected through `ProjectField` (arrays map over their element,
-  `| null | undefined` optionality is preserved exactly); `_count` becomes
-  `Record<string, number>`; any other key - a relation the row type does not
-  describe, because Prisma's generic `findMany` resolves to the scalar-only
-  row - degrades to `unknown` rather than being dropped. Keys whose flag is a
-  non-literal `boolean` are optional.
-- `ApplyInclude<Row, I>` intersects the base row with the same projected keys.
-- `ApplyProjection<Row, TArgs>` picks select vs include vs identity from the
-  accumulated args type `TArgs`, which `.select()`/`.include()` thread through
-  the builder's return type. A projection passed to `.custom()` is tracked as
-  `customSelect`/`customInclude` and loses to an explicit one, like at runtime.
-- Escape hatch: `buildArgs()` returns `BuiltArgsOf<D, TArgs>` - the delegate's
-  args with the tracked `select`/`include` substituted for the wide optional
-  ones - so the passthrough `prisma.user.findMany(qb.buildArgs())` gets
-  Prisma-native inference (verified against a generated Prisma 7 client).
-- Known precision gaps (`_count`, unknown relations) must degrade _wider_, never wrong,
-  and stay documented in the README (`Known limitations`).
+- `RowElementOf<D>` extracts one row from `Awaited<ReturnType<D['findMany']>>`. For a generated client that is the
+  scalar-only row.
+- `RelationNodeOf<D>` finds the relations: a generated delegate carries its model description
+  (`{ types: { payload } }` under a symbol) and a fluent API that returns default relation rows. Both are read
+  structurally. A delegate without them still works, and its unknown relations are typed `unknown`.
+- `ApplySelect`, `ApplyInclude` and `ApplyOmit` project a row and recurse into relations. Lists map over their
+  element, `null` is kept, and a non-literal `boolean` flag makes its key optional.
+- `ApplyProjection<Row, TArgs>` applies the projection that wins at runtime. `TArgs` is threaded through the
+  builder's return type. A projection passed to `.custom()` is tracked as `customSelect`/`customInclude` and loses
+  to an explicit one.
+- `buildArgs()` returns `BuiltArgsOf<D, TArgs>`, the delegate's args with the literal projection, so
+  `prisma.user.findMany(qb.buildArgs())` gets Prisma's own inference.
+- `compat/types.ts` compares these results with Prisma's own inference on Prisma 5, 6 and 7. Where the engine is
+  less precise it is _wider_, never wrong, and the README says so (`Known limitations`).
 
 ## Dialect system
 
@@ -170,27 +169,25 @@ Adding a database is one entry in `DIALECT_CAPABILITIES` (or one
 entries. Neither ever touches `src/core/`. Step-by-step:
 `.claude/skills/add-dialect/SKILL.md`.
 
-## Testing architecture (two tracks)
+## Testing architecture
 
-| Track              | Runner                                            | What belongs there                                                                                                                        |
-| ------------------ | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| runtime unit       | `vitest` (`test/**/*.test.ts`)                    | pure math (`pagination.test.ts`), condition assembly (`conditions.test.ts`), args actually sent (recorded fake delegates), dialect gating |
-| compile-time types | `npm run typecheck` (`test/types/*.type-test.ts`) | projection shapes with strict `Expect<Equal<A, B>>` — no `expect-type` dependency                                                         |
+| Track              | Runner                               | What belongs there                                                                         |
+| ------------------ | ------------------------------------ | ------------------------------------------------------------------------------------------ |
+| runtime unit       | `npm test` (`test/unit/`)            | pure math, condition assembly, the args that are sent (recorded fake delegates)            |
+| compile-time types | `npm run typecheck` (`test/types/`)  | projection shapes with strict `Expect<Equal<A, B>>`                                        |
+| examples           | `npm test` (`test/examples/`)        | every snippet of the documentation, on an in-memory client that follows Prisma's semantics |
+| frameworks         | `examples/frameworks/` (own package) | the recipes, on the real Express, Fastify, Hono, NestJS and Next.js                        |
+| compatibility      | `compat/` (own package)              | the **built** package against real Prisma 5, 6 and 7 on SQLite and PostgreSQL              |
 
-Both tracks run with **zero Prisma install**. The hand-written fake delegates
-(`test/helpers/fake-delegate.ts`) are simultaneously test fixtures and the
-standing proof of invariant 1. A change is done only when `npm run verify`
-(lint → typecheck → test → build) is green; CI runs the same gate on Node 22/24.
+The first three run with **zero Prisma install** and are part of `npm run verify`: they are the standing proof of
+invariant 1. The last two install their own dependencies outside the root package and run in CI. Anything that
+depends on what Prisma or a database really does (ties, cursors, collations, rejected arguments) needs a compat
+test: a fake only confirms what its author believed.
 
 ## Known gaps and change discipline
 
-The user-facing list of open gaps is the README (`Known limitations` and
-`Behavior contracts`). The former HIGH defects — cursor/offset meta conflict,
-`custom({ where })` replacing the `initialArgs` seed, nested-include types
-narrower than runtime truth — and the earlier P1/P2 findings (cursor
-serialization, `sortBy` dot paths, `_count` typing, prototype hardening,
-strict pagination modes, `includeTotal`, the `globalThis` dialect store, …)
-are fixed with regression tests. When touching code:
+The user-facing list of open gaps is the README (`Known limitations`, included in the docs site). The audit trail
+is [docs/AUDIT.md](./docs/AUDIT.md). When touching code:
 
 - check the change does not extend a documented limitation's code path;
 - add a regression test when you fix a limitation;
@@ -198,17 +195,17 @@ are fixed with regression tests. When touching code:
 
 ## Extension points
 
-| Want to…                   | Do this                                                                                                                                                                                 |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| support a new database     | one capability entry / `registerDialect()` (skill: `add-dialect`)                                                                                                                       |
-| gate behavior per DB       | add a `DialectCapabilities` flag; consume via `resolveDialect().capabilities` inside the builder method                                                                                 |
-| add a builder method       | accept only delegate-derived types; consult the registry for per-DB behavior; add unit + type tests; re-export any new public type from `src/index.ts`; document the contract in README |
-| adapt REST query params    | v2 scope (`adapters/`, separate optional entries); never inside `src/core`                                                                                                              |
-| support a new Prisma major | nothing — that is the point. The planned nightly canary CI job (M3) exists to prove it                                                                                                  |
+| Want to…                   | Do this                                                                                                                                                                                       |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| support a new database     | one capability entry / `registerDialect()` (skill: `add-dialect`)                                                                                                                             |
+| gate behavior per DB       | add a `DialectCapabilities` flag; consume via `resolveDialect().capabilities` inside the builder method                                                                                       |
+| add a builder method       | accept only delegate-derived types; consult the registry for per-DB behavior; add unit + type tests; re-export any new public type from `src/index.ts`; document the contract in README       |
+| adapt REST query params    | v2 scope (`adapters/`, separate optional entries); never inside `src/core`                                                                                                                    |
+| support a new Prisma major | add it to `compat/setup.mjs` and the CI matrix first. If the delegate still has `findMany` + `count`, nothing else changes. If not (Prisma 8), it needs an adapter: design in `docs/AUDIT.md` |
+| add an example             | `examples/<topic>.ts` with a `#region`, a test in `test/examples/`, and `<<<` in the docs page                                                                                                |
 
 ## Versioning
 
 Semver applies to the public surface (`src/index.ts` exports) plus the documented
 behavior contracts in README. Zero runtime dependencies means nothing outside this
-repository can force a breaking change; the published compatibility claim is
-"any delegate with the standard `findMany` call shape".
+repository can force a breaking change. The published compatibility claim is what CI tests: Prisma Client 5, 6 and 7.

@@ -23,16 +23,13 @@ commit`. Husky hooks reject violations.
 
 ## Repo-specific gotchas
 
-- Work only in `src/` and `test/`. `dist/` (build output) is never source —
+- Code lives in `src/`, `test/`, `examples/` (docs snippets) and `compat/` (real Prisma). `dist/` (build output) is never source —
   do not edit or import from it.
 - Type tests (`test/types/*.type-test.ts`) are compiled, not run: add them for
   any projection/type change and confirm with `npm run typecheck`. vitest will
   not pick them up.
-- The former HIGH defects are **fixed** (2026-10-29) with regression tests that
-  must keep passing: the `executeWithMeta` × `cursorPaginate` throw, the
-  `custom()` × `initialArgs.where` AND-merge, and the nested-include projection
-  types (`test/types/projection.type-test.ts` `_7`–`_10`). Known limitations
-  live in the README (`Known limitations`) — do not extend those code paths.
+- Fixed defects have regression tests that must keep passing (`test/unit`, `test/types`, `compat/`).
+  Known limitations live in the README (`Known limitations`) — do not extend those code paths.
 - The suite must stay green with **zero Prisma installed** — that is the
   zero-coupling proof, not an accident. Never add a Prisma dependency or a
   database requirement to make a test pass.
@@ -53,8 +50,7 @@ No Prisma-specific agent tooling (skills, MCP servers) is configured on purpose:
 this package never imports Prisma, and its one external reference point — the
 delegate call shape — is documented in ARCHITECTURE.md.
 
-Current state: v0.2.0 on `main`; releases are automatic — semantic-release on
+Current version: the latest `v*` tag (never `package.json`). Releases are automatic — semantic-release on
 push to `main`, so commit messages (`feat:`/`fix:`/`feat!:`) drive the version;
 the format is enforced locally by commitlint (husky `commit-msg` hook);
-never publish by hand. The HIGH defects are closed; clear the README
-`Known limitations` before reaching for new features.
+never publish by hand. Open work and its priority: `docs/AUDIT.md`.

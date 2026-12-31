@@ -5,6 +5,59 @@ Notable changes to `query-builder-prisma`. Format follows
 over the public surface (`src/index.ts` exports) plus the README behavior
 contracts.
 
+## [Unreleased]
+
+Cursor pagination returned wrong pages in several common cases. This release corrects that, checks request
+input, and corrects the supported Prisma versions. See the
+[migration guide](https://almamun2b.github.io/query-builder-prisma/guides/migration-0.4).
+
+### Breaking
+
+- **`execute()` throws after `cursorPaginate()`.** It returned one row more than the page. Use
+  `executeWithCursor()`.
+- **`executeWithMeta()` throws for a `distinct` query** unless you pass `{ includeTotal: false }`. Prisma's `count`
+  ignores `distinct`, so the total was wrong.
+- **`strictNumbers` refuses fractions** such as `limit: 2.5`.
+- **`sortBy()` refuses a `sortOrder`** other than `'asc'` and `'desc'`.
+- **Cursor queries send different arguments**: the sort ends in `cursorField`, and the cursor row is fetched
+  instead of skipped. Pages are the same or more correct. Tests that compare arguments need an update.
+
+### Fixed
+
+- **Rows were lost and repeated** when a cursor query sorted by a column with equal values. On PostgreSQL, a walk over
+  1,003 rows returned 647 different rows. The unique cursor field now ends the sort. This also stops Prisma from
+  reading all remaining rows into memory: 4 to 10 times faster at 20,000 rows.
+- **A row was lost** when the last row of a page stopped matching the filter before the next request, for example in
+  a job that marks rows as done.
+- **`strict: true` reported wrong flags** when walking back from the last row.
+- **Relations in `select()` and `include()` were typed `unknown`** with a generated client. They now have the same types
+  as in Prisma, and nested `omit` is respected.
+- `select()` together with `custom({ omit })` sent both, which Prisma rejects.
+- `sortBy()` with an array (`?sort=a&sort=b`) failed with `path.split is not a function`.
+- `range()` turned a `null` bound into `gte: null`. It is skipped now.
+- `buildArgs()` returned references to internal state.
+- **Fixes that the README described but npm never got**, because their commit was typed `docs:`: a `cursor` of `null`
+  or `''` means the first page, and numeric strings are read as numbers in `paginate()`.
+
+### Added
+
+- `sortBy({ allowed: [...] })`: refuse sort fields that are not on the list.
+- `QueryInputError` with a `param`, for every refused input. Map it to a 400 response.
+- `omit()` with a typed result (Prisma 6.2 and later).
+- `search()` reaches to-one relations: `fields: ['profile.bio']`.
+- `DEFAULT_PAGE_SIZE`, `MAX_PAGE_SIZE` and `MAX_SKIP` are exported. `dialect` accepts registered names without a cast.
+  Optional parameters accept `null` and `undefined`. `range()` accepts `bigint`.
+
+### Changed
+
+- **Prisma 8 is not supported.** Earlier versions claimed it was. That was never tested and is wrong: Prisma 8 has no
+  `findMany`. Prisma 5, 6 and 7 are now tested in CI on SQLite and PostgreSQL.
+
+### Documentation
+
+- New site with a live demo, runnable examples for each situation, recipes tested on real frameworks, and guides for
+  performance, Prisma versions and troubleshooting.
+
 ## [0.3.2] — 2026-11-06
 
 ### Fixed
