@@ -1,0 +1,12 @@
+{
+  "name": "query-builder-prisma-compat",
+  "private": true,
+  "type": "module",
+  "description": "Runs the built package against real Prisma clients. Not part of the published package or of `npm test`.",
+  "scripts": {
+    "setup": "node setup.mjs",
+    "test": "node --test compat.test.mjs",
+    "typecheck": "node ../node_modules/typescript/bin/tsc -p .",
+    "typecheck:5": "node ../node_modules/typescript/bin/tsc -p tsconfig.prisma5.json"
+  }
+}
