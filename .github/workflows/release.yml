@@ -3,35 +3,29 @@ name: Release
 # Fully automatic release pipeline (semantic-release). A push to main is
 # analyzed against Conventional Commits since the last v* tag:
 #
-#   fix:                    → patch   (0.2.1)
-#   feat:                   → minor   (0.3.0)
-#   feat!:/BREAKING CHANGE: → major   (1.0.0)
-#   chore:/docs:/ci:/test:  → no release ("no relevant changes")
+#   fix:, perf:, revert:           → patch   (0.4.0 → 0.4.1)
+#   feat:                          → minor   (0.4.1 → 0.5.0)
+#   feat!:/BREAKING CHANGE:        → minor   while on 0.x (see "1.x is burned")
+#   chore:/docs:/ci:/test: …       → no release
+#
+# Order matters. semantic-release pushes the v* tag BEFORE `npm publish`, so a
+# check that fails during publish leaves a tag whose version npm never got, and
+# a re-run then finds "no relevant changes". Everything that can fail therefore
+# runs first, as its own step, and the publish itself runs no scripts. If npm
+# still rejects the upload, follow "When a release fails" in CONTRIBUTING.md.
 #
 # Auth to npm is TOKENLESS: npm "trusted publishing" (OIDC). The package's
 # npm settings name this repo + the workflow FILE NAME `release.yml`, so do not
 # rename this file without updating the trusted publisher on npmjs.com. There
 # is no NPM_TOKEN secret; see CONTRIBUTING.md "One-time npm setup".
 #
-# On a release it stamps the version into package.json inside the runner,
-# publishes to npm with provenance (prepublishOnly runs the full verify
-# pipeline first), pushes the v* tag and creates the GitHub Release with
-# generated notes. Nothing is committed back to main: it is protected by a
-# "changes must go through a pull request" ruleset, so the latest v* tag (and
-# npm) is the version source of truth; package.json on main is not bumped.
-# workflow_dispatch exists to re-run a failed release; semantic-release is
-# deterministic per commit range, so a re-run never double-publishes.
+# Nothing is committed back to main (it is PR-only), so the latest v* tag / npm
+# is the version source of truth; package.json on main is not bumped.
 #
-# The 1.x line is burned: 1.0.0 and 1.1.0 were each published and unpublished
-# on 2026-11-01, and npm never re-allows an unpublished version string. While
-# pre-1.0, .releaserc.json remaps breaking commits to minor (SemVer 0.x may
-# change behavior in minors), so no release computes a 1.x version. When the
-# library finally leaves 0.x, go straight to 2.0.0: push a fence tag on the
-# commit BEFORE the breaking one
-# (`git push origin <breaking-commit>~1:refs/tags/v1.0.0`) and re-run this
-# workflow (workflow_dispatch) — the breaking change then releases 2.0.0.
-# A non-breaking feat after the fence would compute 1.1.0 (burned, E400), so
-# the first stable release must carry the BREAKING CHANGE.
+# 1.x is burned: 1.0.0 and 1.1.0 were each published and unpublished on
+# 2026-11-01, and npm never re-allows an unpublished version string. While
+# pre-1.0, .releaserc.json remaps breaking commits to minor, so no release
+# computes a 1.x version. The path to 2.0.0 is described in AGENTS.md.
 
 on:
   push:
@@ -50,21 +44,26 @@ jobs:
   release:
     if: github.repository == 'almamun2b/query-builder-prisma'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # full history + tags — required for commit analysis
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org/
       - name: Tool versions (trusted publishing needs npm >= 11.6.2)
         run: node --version && npm --version
-      - run: npm ci
+      - run: npm ci # no cache on purpose: a release never trusts a restored one
+      - name: Verify before anything is tagged
+        run: npm run verify && npm run lint:package && node scripts/smoke.mjs
       - name: semantic-release
         # No NPM_TOKEN: @semantic-release/npm exchanges the job's OIDC token
         # for a short-lived npm publish token (trusted publisher), and the
         # provenance attestation is generated automatically.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # dist/ is built and verified above; publish exactly that.
+          NPM_CONFIG_IGNORE_SCRIPTS: 'true'
         run: npx semantic-release
