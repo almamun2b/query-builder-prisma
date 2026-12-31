@@ -94,7 +94,7 @@
 
 /* Home -------------------------------------------------------------------- */
 .home {
-  max-width: 1152px;
+  max-width: 1440px;
   margin-inline: auto;
   padding: 3.5rem 1.5rem 5rem;
 }
@@ -210,15 +210,42 @@
 }
 
 /* Demo -------------------------------------------------------------------- */
-@media (min-width: 960px) {
-  .demo-page .VPDoc .container,
-  .demo-page .VPDoc .content,
-  .demo-page .VPDoc .content-container {
-    max-width: 1152px !important;
-  }
-}
 
 /* The theme's comment color misses the 4.5:1 contrast on our code background. */
 .vp-code span[style*='--shiki-light:#6E7781'] {
   --shiki-light: #5d6d68 !important;
+}
+
+/* Wider pages than the default theme: code, tables and the demo need the room.
+   The header and sidebar follow the same layout width, so the edges stay aligned. */
+:root {
+  --vp-layout-max-width: min(1720px, 100vw); /* never wider than the screen */
+}
+@media (min-width: 960px) {
+  .VPDoc .container,
+  .VPDoc .content {
+    max-width: none !important;
+  }
+  .VPDoc .content-container {
+    max-width: 1104px !important; /* longer lines get hard to read */
+  }
+  .demo-page .VPDoc .content-container {
+    max-width: 1440px !important;
+  }
+}
+@media (min-width: 1280px) and (max-width: 1439px) {
+  .VPDoc .content {
+    padding-inline: 8px !important;
+  }
+  .VPDoc .aside {
+    max-width: 224px !important;
+  }
+}
+
+/* On a small tablet the header menu is 14px wider than the screen. */
+@media (min-width: 768px) and (max-width: 799px) {
+  .VPNavBarMenuLink,
+  .VPNavBarMenu .VPFlyout > .button {
+    padding-inline: 8px !important;
+  }
 }
