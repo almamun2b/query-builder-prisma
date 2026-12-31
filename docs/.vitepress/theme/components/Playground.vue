@@ -209,101 +209,99 @@ const canGoOn = computed(() =>
     </div>
 
     <div class="demo-grid">
-      <search>
-        <form class="demo-form" aria-label="Request parameters" @submit.prevent>
-          <div class="field wide">
-            <label for="demo-q">Search text (q)</label>
-            <input
-              id="demo-q"
-              v-model="form.q"
-              name="q"
-              type="search"
-              autocomplete="off"
-              spellcheck="false"
-            />
-          </div>
-          <div class="field">
-            <label for="demo-role">Role</label>
-            <select id="demo-role" v-model="form.role" name="role">
-              <option value="">Any</option>
-              <option value="ADMIN">ADMIN</option>
-              <option value="EDITOR">EDITOR</option>
-              <option value="MEMBER">MEMBER</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="demo-status">Status</label>
-            <select id="demo-status" v-model="form.status" name="status">
-              <option value="">Any</option>
-              <option value="ACTIVE">ACTIVE</option>
-              <option value="SUSPENDED">SUSPENDED</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="demo-from">Created from</label>
-            <input
-              id="demo-from"
-              v-model="form.from"
-              name="from"
-              type="date"
-              min="2026-01-01"
-              max="2026-01-12"
-            />
-          </div>
-          <div class="field">
-            <label for="demo-limit">Page size</label>
-            <select id="demo-limit" v-model="form.limit" name="limit">
-              <option value="3">3</option>
-              <option value="5">5</option>
-              <option value="10">10</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="demo-sort">Sort by</label>
-            <select id="demo-sort" v-model="form.sort" name="sort">
-              <option v-for="field in SORTABLE" :key="field" :value="field">{{ field }}</option>
-              <option value="passwordHash">passwordHash (not allowed)</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="demo-order">Order</label>
-            <select id="demo-order" v-model="form.order" name="order">
-              <option value="desc">desc</option>
-              <option value="asc">asc</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="demo-mode">Pagination</label>
-            <select id="demo-mode" v-model="form.mode" name="mode">
-              <option value="offset">Page numbers</option>
-              <option value="cursor">Cursor</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="demo-fields">Fields</label>
-            <select id="demo-fields" v-model="form.fields" name="fields">
-              <option value="some">select four</option>
-              <option value="omit">omit passwordHash</option>
-            </select>
-          </div>
-          <div class="field wide">
-            <label for="demo-dialect">Database (dialect)</label>
-            <select
-              id="demo-dialect"
-              v-model="form.dialect"
-              name="dialect"
-              aria-describedby="demo-dialect-help"
-            >
-              <option value="postgresql">postgresql</option>
-              <option value="mysql">mysql</option>
-              <option value="">not configured</option>
-            </select>
-            <p id="demo-dialect-help" class="help">
-              Decides whether <code>mode: 'insensitive'</code> is sent.
-            </p>
-          </div>
-        </form>
-      </search>
+      <form role="search" class="demo-form" aria-label="Request parameters" @submit.prevent>
+        <div class="field wide">
+          <label for="demo-q">Search text (q)</label>
+          <input
+            id="demo-q"
+            v-model="form.q"
+            name="q"
+            type="search"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </div>
+        <div class="field">
+          <label for="demo-role">Role</label>
+          <select id="demo-role" v-model="form.role" name="role">
+            <option value="">Any</option>
+            <option value="ADMIN">ADMIN</option>
+            <option value="EDITOR">EDITOR</option>
+            <option value="MEMBER">MEMBER</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="demo-status">Status</label>
+          <select id="demo-status" v-model="form.status" name="status">
+            <option value="">Any</option>
+            <option value="ACTIVE">ACTIVE</option>
+            <option value="SUSPENDED">SUSPENDED</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="demo-from">Created from</label>
+          <input
+            id="demo-from"
+            v-model="form.from"
+            name="from"
+            type="date"
+            min="2026-01-01"
+            max="2026-01-12"
+          />
+        </div>
+        <div class="field">
+          <label for="demo-limit">Page size</label>
+          <select id="demo-limit" v-model="form.limit" name="limit">
+            <option value="3">3</option>
+            <option value="5">5</option>
+            <option value="10">10</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="demo-sort">Sort by</label>
+          <select id="demo-sort" v-model="form.sort" name="sort">
+            <option v-for="field in SORTABLE" :key="field" :value="field">{{ field }}</option>
+            <option value="passwordHash">passwordHash (not allowed)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="demo-order">Order</label>
+          <select id="demo-order" v-model="form.order" name="order">
+            <option value="desc">desc</option>
+            <option value="asc">asc</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="demo-mode">Pagination</label>
+          <select id="demo-mode" v-model="form.mode" name="mode">
+            <option value="offset">Page numbers</option>
+            <option value="cursor">Cursor</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="demo-fields">Fields</label>
+          <select id="demo-fields" v-model="form.fields" name="fields">
+            <option value="some">select four</option>
+            <option value="omit">omit passwordHash</option>
+          </select>
+        </div>
+        <div class="field wide">
+          <label for="demo-dialect">Database (dialect)</label>
+          <select
+            id="demo-dialect"
+            v-model="form.dialect"
+            name="dialect"
+            aria-describedby="demo-dialect-help"
+          >
+            <option value="postgresql">postgresql</option>
+            <option value="mysql">mysql</option>
+            <option value="">not configured</option>
+          </select>
+          <p id="demo-dialect-help" class="help">
+            Decides whether <code>mode: 'insensitive'</code> is sent.
+          </p>
+        </div>
+      </form>
 
       <div class="demo-output">
         <h2 id="demo-request">Request</h2>

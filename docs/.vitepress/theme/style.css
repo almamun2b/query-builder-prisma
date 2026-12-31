@@ -217,3 +217,8 @@
     max-width: 1152px !important;
   }
 }
+
+/* The theme's comment color misses the 4.5:1 contrast on our code background. */
+.vp-code span[style*='--shiki-light:#6E7781'] {
+  --shiki-light: #5d6d68 !important;
+}

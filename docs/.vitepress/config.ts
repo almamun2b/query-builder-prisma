@@ -221,7 +221,7 @@ export default defineConfig({
   },
 
   markdown: {
-    theme: { light: 'github-light', dark: 'github-dark-default' },
+    theme: { light: 'github-light-default', dark: 'github-dark-default' },
     config(md) {
       // The README links to the published site; inside the site those are local links.
       md.core.ruler.push('local-site-links', (state) => {
