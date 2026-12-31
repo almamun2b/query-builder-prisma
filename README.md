@@ -50,7 +50,7 @@ const { meta, data } = await new QueryBuilder(prisma.user, { dialect: 'postgresq
 | Prisma    | Client **5, 6 and 7**. [Prisma 8](https://almamun2b.github.io/query-builder-prisma/guides/prisma-versions) is not supported |
 | Databases | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, CockroachDB, MongoDB                                                        |
 | Runtimes  | Node.js 18 and later, Bun, Deno, Cloudflare Workers, Vercel                                                                 |
-| Modules   | ESM and CommonJS with type declarations                                                                                     |
+| Modules   | ESM and CommonJS with type declarations. TypeScript 5 or later for inference                                                |
 
 ## Two things to get right
 
