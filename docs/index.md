@@ -23,6 +23,8 @@ sidebar: false
 npm install query-builder-prisma
 ```
 
+<p class="home-links"><a href="https://www.npmjs.com/package/query-builder-prisma">View on npm</a> · <a href="https://github.com/almamun2b/query-builder-prisma">Source on GitHub</a></p>
+
 </div>
 
 <HomeTrace />

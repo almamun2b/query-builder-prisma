@@ -9,7 +9,7 @@ The two imported files are the source of truth: AGENTS.md for commands, the hard
 design rules, agent tooling, layout quirks and the review checklist;
 ARCHITECTURE.md for layer boundaries, the type engine, the dialect system and
 extension points. Rules are single-sourced in those two files; known limitations
-live in the README (`Known limitations`).
+live in `docs/known-limitations.md`.
 
 ## Git identity (hard rule)
 
@@ -29,7 +29,7 @@ commit`. Husky hooks reject violations.
   any projection/type change and confirm with `npm run typecheck`. vitest will
   not pick them up.
 - Fixed defects have regression tests that must keep passing (`test/unit`, `test/types`, `compat/`).
-  Known limitations live in the README (`Known limitations`) — do not extend those code paths.
+  Known limitations live in `docs/known-limitations.md` — do not extend those code paths.
 - The suite must stay green with **zero Prisma installed** — that is the
   zero-coupling proof, not an accident. Never add a Prisma dependency or a
   database requirement to make a test pass.
@@ -37,7 +37,7 @@ commit`. Husky hooks reject violations.
 ## Agents & skills (Claude Code)
 
 - `.claude/agents/design-rules-auditor.md` — read-only reviewer enforcing the
-  ARCHITECTURE.md invariants and the README contracts. Run after non-trivial
+  ARCHITECTURE.md invariants and the behavior contracts. Run after non-trivial
   `src/` changes.
 - `.claude/agents/release-gate.md` — full pre-publish gate (verify, publish
   dry-run file list, coupling greps, docs drift). Never publishes.

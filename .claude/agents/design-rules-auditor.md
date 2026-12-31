@@ -1,6 +1,6 @@
 ---
 name: design-rules-auditor
-description: Reviews src/ and test/ changes against this repo's hard design rules (ARCHITECTURE.md invariants) and the README behavior contracts. Use proactively after any non-trivial change to src/ or test/, or when the user asks for a rules/architecture review.
+description: Reviews src/ and test/ changes against this repo's hard design rules (ARCHITECTURE.md invariants) and the behavior contracts in docs/behavior-contracts.md. Use proactively after any non-trivial change to src/ or test/, or when the user asks for a rules/architecture review.
 tools: Read, Grep, Glob, Bash
 ---
 
@@ -31,13 +31,13 @@ caller names, checking every item below. Cite `file:line` for each finding.
    Database names may appear only in `src/dialects/`. New per-DB behavior must be
    a new flag in `DialectCapabilities` with entries for every dialect including
    `universal` (universal stays maximally conservative).
-5. **README consistency** — behavior changes must update the README
-   `Behavior contracts`; a change that deepens a `Known limitations` item
-   without a README note is a finding; fixed limitations must keep their
+5. **Docs consistency** — behavior changes must update
+   `docs/behavior-contracts.md`; a change that deepens an item of `docs/known-limitations.md`
+   without a note there is a finding; fixed limitations must keep their
    regression tests present.
 6. **Public surface** — every new export reachable by consumers must be
-   re-exported from `src/index.ts`, and behavior changes must update the README
-   "Behavior contracts" section in the same change.
+   re-exported from `src/index.ts`, and behavior changes must update
+   `docs/behavior-contracts.md` in the same change.
 7. **Gate** — run `npm run verify` and report the outcome verbatim. Do not
    deliver a verdict while it is red.
 

@@ -124,7 +124,7 @@ databases for now. Prisma 7 is supported until June 2028, so there is time to se
 - [x] 20. Titles, descriptions, social previews and structured data for each page, favicon, `llms.txt`, no index for 404
 - [x] New feature: `omit()` with types
 - [x] New feature: `search()` reaches to-one relations
-- [x] Known limitations rewritten in the README and shown as a page of the site
+- [x] Known limitations rewritten and published as a page of the site (`docs/known-limitations.md`)
 
 ### Not fixed
 

@@ -222,15 +222,6 @@ export default defineConfig({
 
   markdown: {
     theme: { light: 'github-light-default', dark: 'github-dark-default' },
-    config(md) {
-      // The README links to the published site; inside the site those are local links.
-      md.core.ruler.push('local-site-links', (state) => {
-        for (const token of state.tokens.flatMap((block) => block.children ?? [])) {
-          const href = token.type === 'link_open' ? token.attrGet('href') : null;
-          if (href?.startsWith(SITE)) token.attrSet('href', `/${href.slice(SITE.length)}`);
-        }
-      });
-    },
   },
 
   vite: {
@@ -261,11 +252,14 @@ export default defineConfig({
     ],
     sidebar,
     outline: [2, 3],
-    socialLinks: [{ icon: 'github', link: REPO }],
+    socialLinks: [
+      { icon: 'npm', link: `https://www.npmjs.com/package/${NAME}`, ariaLabel: 'npm package' },
+      { icon: 'github', link: REPO, ariaLabel: 'GitHub repository' },
+    ],
     search: { provider: 'local' },
     editLink: { pattern: `${REPO}/edit/main/docs/:path`, text: 'Edit this page on GitHub' },
     footer: {
-      message: `Released under the <a href="${REPO}/blob/main/LICENSE">MIT License</a>. Not affiliated with Prisma.`,
+      message: `Released under the <a href="${REPO}/blob/main/LICENSE">MIT License</a>. <a href="https://www.npmjs.com/package/${NAME}">npm</a> · <a href="${REPO}">GitHub</a>. Not affiliated with Prisma.`,
     },
   },
 });

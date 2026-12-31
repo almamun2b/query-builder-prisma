@@ -5,7 +5,7 @@ Notable changes to `query-builder-prisma`. Format follows
 over the public surface (`src/index.ts` exports) plus the README behavior
 contracts.
 
-## [Unreleased]
+## [0.4.0] — 2026-12-31
 
 Cursor pagination returned wrong pages in several common cases. This release corrects that, checks request
 input, and corrects the supported Prisma versions. See the

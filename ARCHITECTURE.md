@@ -2,7 +2,7 @@
 
 > How this package is structured, why each boundary exists, and where new work is
 > allowed to go. Task-level rules live in [AGENTS.md](./AGENTS.md); known
-> limitations are documented in the README.
+> limitations are documented in `docs/known-limitations.md`.
 
 ## The load-bearing idea
 
@@ -153,7 +153,7 @@ Cursor mode wins over offset mode when both are configured.
 - `buildArgs()` returns `BuiltArgsOf<D, TArgs>`, the delegate's args with the literal projection, so
   `prisma.user.findMany(qb.buildArgs())` gets Prisma's own inference.
 - `compat/types.ts` compares these results with Prisma's own inference on Prisma 5, 6 and 7. Where the engine is
-  less precise it is _wider_, never wrong, and the README says so (`Known limitations`).
+  less precise it is _wider_, never wrong, and `docs/known-limitations.md` says so.
 
 ## Dialect system
 
@@ -186,26 +186,26 @@ test: a fake only confirms what its author believed.
 
 ## Known gaps and change discipline
 
-The user-facing list of open gaps is the README (`Known limitations`, included in the docs site). The audit trail
+The user-facing list of open gaps is `docs/known-limitations.md`, published on the docs site. The audit trail
 is [docs/AUDIT.md](./docs/AUDIT.md). When touching code:
 
 - check the change does not extend a documented limitation's code path;
 - add a regression test when you fix a limitation;
-- update the README (`Behavior contracts` / `Known limitations`) in the same change.
+- update `docs/behavior-contracts.md` or `docs/known-limitations.md` in the same change.
 
 ## Extension points
 
-| Want to…                   | Do this                                                                                                                                                                                       |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| support a new database     | one capability entry / `registerDialect()` (skill: `add-dialect`)                                                                                                                             |
-| gate behavior per DB       | add a `DialectCapabilities` flag; consume via `resolveDialect().capabilities` inside the builder method                                                                                       |
-| add a builder method       | accept only delegate-derived types; consult the registry for per-DB behavior; add unit + type tests; re-export any new public type from `src/index.ts`; document the contract in README       |
-| adapt REST query params    | v2 scope (`adapters/`, separate optional entries); never inside `src/core`                                                                                                                    |
-| support a new Prisma major | add it to `compat/setup.mjs` and the CI matrix first. If the delegate still has `findMany` + `count`, nothing else changes. If not (Prisma 8), it needs an adapter: design in `docs/AUDIT.md` |
-| add an example             | `examples/<topic>.ts` with a `#region`, a test in `test/examples/`, and `<<<` in the docs page                                                                                                |
+| Want to…                   | Do this                                                                                                                                                                                                       |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| support a new database     | one capability entry / `registerDialect()` (skill: `add-dialect`)                                                                                                                                             |
+| gate behavior per DB       | add a `DialectCapabilities` flag; consume via `resolveDialect().capabilities` inside the builder method                                                                                                       |
+| add a builder method       | accept only delegate-derived types; consult the registry for per-DB behavior; add unit + type tests; re-export any new public type from `src/index.ts`; document the contract in `docs/behavior-contracts.md` |
+| adapt REST query params    | v2 scope (`adapters/`, separate optional entries); never inside `src/core`                                                                                                                                    |
+| support a new Prisma major | add it to `compat/setup.mjs` and the CI matrix first. If the delegate still has `findMany` + `count`, nothing else changes. If not (Prisma 8), it needs an adapter: design in `docs/AUDIT.md`                 |
+| add an example             | `examples/<topic>.ts` with a `#region`, a test in `test/examples/`, and `<<<` in the docs page                                                                                                                |
 
 ## Versioning
 
 Semver applies to the public surface (`src/index.ts` exports) plus the documented
-behavior contracts in README. Zero runtime dependencies means nothing outside this
+behavior contracts in `docs/behavior-contracts.md`. Zero runtime dependencies means nothing outside this
 repository can force a breaking change. The published compatibility claim is what CI tests: Prisma Client 5, 6 and 7.

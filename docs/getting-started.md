@@ -27,6 +27,8 @@ bun add query-builder-prisma
 
 :::
 
+The package is [query-builder-prisma on npm](https://www.npmjs.com/package/query-builder-prisma).
+
 You need Prisma Client 5, 6 or 7 and Node.js 18 or later (or Bun, Deno, or an edge runtime).
 [Prisma 8](./guides/prisma-versions.md) has a different query API and is not supported.
 
