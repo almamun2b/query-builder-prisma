@@ -8,6 +8,7 @@
 **A type-safe, fluent query builder for Prisma list endpoints.** Turn request parameters into one typed
 `findMany` call: search, filters, sorting, offset and cursor pagination, `select`, `include` and `omit`.
 
+[**npm**](https://www.npmjs.com/package/query-builder-prisma) ·
 [**Documentation**](https://almamun2b.github.io/query-builder-prisma/) ·
 [**Live demo**](https://almamun2b.github.io/query-builder-prisma/demo) ·
 [**Examples**](https://almamun2b.github.io/query-builder-prisma/examples/) ·

@@ -261,11 +261,14 @@ export default defineConfig({
     ],
     sidebar,
     outline: [2, 3],
-    socialLinks: [{ icon: 'github', link: REPO }],
+    socialLinks: [
+      { icon: 'npm', link: `https://www.npmjs.com/package/${NAME}`, ariaLabel: 'npm package' },
+      { icon: 'github', link: REPO, ariaLabel: 'GitHub repository' },
+    ],
     search: { provider: 'local' },
     editLink: { pattern: `${REPO}/edit/main/docs/:path`, text: 'Edit this page on GitHub' },
     footer: {
-      message: `Released under the <a href="${REPO}/blob/main/LICENSE">MIT License</a>. Not affiliated with Prisma.`,
+      message: `Released under the <a href="${REPO}/blob/main/LICENSE">MIT License</a>. <a href="https://www.npmjs.com/package/${NAME}">npm</a> · <a href="${REPO}">GitHub</a>. Not affiliated with Prisma.`,
     },
   },
 });
