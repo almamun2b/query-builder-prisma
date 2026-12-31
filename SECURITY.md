@@ -21,4 +21,12 @@ The attack surface is intentionally small, and worth keeping that way:
   `README.md`, `LICENSE`, `package.json`; the `release-gate` agent verifies
   this on every release.
 
+- **Filter values are not validated.** `filter()` accepts Prisma operators by design, so a request value must be
+  validated before it gets there. This is documented behavior, not a vulnerability:
+  [Validation](https://almamun2b.github.io/query-builder-prisma/examples/validation).
+
 Known hardening items are documented in the README (`Known limitations`).
+
+## Supported versions
+
+Fixes go into the latest release. There are no backports.

@@ -1,181 +1,98 @@
 ---
-description: 'Cursor (keyset/seek) pagination for Prisma: infinite scroll, forward and backward walking, date cursors and exact hasNextPage flags.'
+title: 'Cursor pagination in Prisma without lost rows'
+description: 'Keyset pagination for Prisma: next and previous cursors, sorting by any column with a unique tie-breaker, Int and BigInt ids, and exact page flags.'
 ---
 
-# Cursor (keyset) pagination in Prisma
+# Cursor pagination
 
-Cursor ("seek") pagination fetches the rows _after_ (or before) a reference
-row instead of skipping a computed offset. It stays fast on deep pages,
-doesn't skip or duplicate rows when data shifts between requests, and is the
-right model for infinite scroll, feeds, chats and any "load more" UI.
+A cursor marks the last row a client has seen. The next page starts after it, so deep pages are as fast
+as the first one and new rows do not shift the list.
 
 ```ts
-import { QueryBuilder } from 'query-builder-prisma';
-
-const { meta, data } = await new QueryBuilder(prisma.user)
-  .sortBy({ sortBy: 'createdAt', sortOrder: 'desc' }) // stable sort order
-  .cursorPaginate({ cursorField: 'id', limit: 20 })
+const { meta, data } = await new QueryBuilder(prisma.post)
+  .sortBy({ sortBy: 'publishedAt', sortOrder: 'desc' })
+  .cursorPaginate({ cursor: query.cursor, limit: 20 })
   .executeWithCursor();
 
-// meta: {
-//   limit: 20,
-//   nextCursor: 'u42',   // opaque — pass back to get the next page
-//   prevCursor: null,
-//   hasNextPage: true,
-//   hasPrevPage: false,
-// }
+// meta: { limit: 20, nextCursor: 'post_42', prevCursor: null,
+//         hasNextPage: true, hasPrevPage: false }
 ```
 
-## `.cursorPaginate()`
+Send `meta.nextCursor` to the client and take it back as `cursor`. Keep the filters and the sort the same
+between pages: a cursor is a position in one particular list.
+
+## The sort and the cursor are two things
+
+- **`sortBy()`** decides the order. Any column will do.
+- **`cursorField`** identifies a row. It must be **unique**: Prisma refuses any other column. The default
+  is `id`, and that is almost always right.
+
+So for a feed by date, sort by `publishedAt` and leave the cursor on `id`. Do not use the date as the
+cursor.
+
+### Why the tie-breaker matters
+
+Two posts can have the same `publishedAt`. The order between them is then undefined, and "after post 42" has
+no fixed meaning. The builder adds the cursor field as the last sort key:
 
 ```ts
-cursorPaginate(params: {
-  cursor?: string | number | bigint | Date | undefined;
-  cursorType?: CursorType;                      // 'string' (default) | 'number' | 'bigint' | 'date'
-  limit?: number;
-  direction?: CursorDirection;                  // 'forward' (default) | 'backward'
-  cursorField?: OrderKeyOf<D> | (string & {});  // default 'id'
-  strict?: boolean;                             // default false
-}): this
+orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }];
 ```
 
-| Parameter     | Meaning                                                                                                                                                              |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cursor`      | Value of `cursorField` from the edge row of the previous page. Omit it for the first page.                                                                           |
-| `cursorType`  | Converts `cursor` to the type of `cursorField` before it reaches Prisma (see [Numeric and date cursors](#numeric-and-date-cursors)). Default `'string'` = unchanged. |
-| `limit`       | Page size, clamped like [offset pagination](./pagination.md#clamping-and-limits). Default 10.                                                                        |
-| `direction`   | `'forward'` walks toward later rows, `'backward'` toward earlier ones. Output order is unaffected (see below).                                                       |
-| `cursorField` | The unique, sequential column to seek on. Default `'id'`. Pair it with a matching sort.                                                                              |
-| `strict`      | Spend one extra 1-row probe query to make `hasNextPage`/`hasPrevPage` exact (see [Strict mode](#strict-mode)).                                                       |
+What happens without it, measured on real Prisma clients:
 
-Cursor mode **wins over offset mode** when both `.paginate()` and
-`.cursorPaginate()` are configured.
+- **Lost rows.** On PostgreSQL, walking 1,003 rows with many equal values returned 647 different rows. 356
+  never appeared.
+- **No `LIMIT`.** Prisma cannot tell where the page ends, so it reads all remaining rows into memory and cuts
+  the page there. [Measurements](./performance.md#cursor-pagination)
 
-## `.executeWithCursor()`
+## Go back
 
 ```ts
-executeWithCursor(): Promise<{ meta: CursorMeta; data: FindResultOf<D, TArgs> }>
+.cursorPaginate({ cursor: meta.prevCursor, direction: 'backward', limit: 20 })
 ```
 
-Runs the seek query and trims the over-fetch into a clean page:
+The rows keep the configured order, so you can show them as they are. `direction: 'backward'` without a
+cursor returns the last page.
 
-- **Rows are always returned in the configured sort order**, regardless of
-  `direction` — a backward page needs no re-ordering to render
-  (Prisma itself returns negative-`take` rows in `orderBy` order; the extra
-  over-fetch row is trimmed from the far end).
-- `meta.nextCursor` / `meta.prevCursor` are `string | null` and opaque: pass
-  them back as `cursor` for the following page. Call it with no cursor to get
-  the first page.
-- `hasNextPage` / `hasPrevPage` are derived from a one-row over-fetch
-  (`take: limit + 1`) — see [Strict mode](#strict-mode) for the exact variant.
-- Calling it without any `.cursorPaginate()` configuration is fine — it
-  paginates with defaults (first page, `id`, forward) and the `.paginate()`
-  limit if one was set, else 10. It never changes the builder.
+## Numeric, BigInt and date cursors
 
-## Walking pages
+Cursors in `meta` are strings, because they travel through URLs and JSON. Say what the column holds:
 
-```ts
-// Page 1
-const page1 = await feed.executeWithCursor();
+| Column                | `cursorType`         |
+| --------------------- | -------------------- |
+| `String` (cuid, uuid) | `'string'` (default) |
+| `Int`                 | `'number'`           |
+| `BigInt`              | `'bigint'`           |
+| `DateTime @unique`    | `'date'`             |
 
-// Next page — hand meta.nextCursor back to the client, receive it again
-const page2 = await new QueryBuilder(prisma.post)
-  .sortBy({ sortBy: 'createdAt', sortOrder: 'desc' })
-  .cursorPaginate({ cursor: page1.meta.nextCursor, limit: 20 })
-  .executeWithCursor();
+A cursor that cannot be converted throws a `QueryInputError` before any query is sent. `null` and `''` mean
+the first page.
 
-// Previous page — same cursor, other direction
-const prev = await new QueryBuilder(prisma.post)
-  .sortBy({ sortBy: 'createdAt', sortOrder: 'desc' })
-  .cursorPaginate({ cursor: page2.meta.prevCursor!, limit: 20, direction: 'backward' })
-  .executeWithCursor();
-// prev.data is in the same 'desc' order as page2 — ready to render above it
-```
+## Are the page flags exact?
 
-## Choosing `cursorField`
+`hasNextPage` going forward is always exact: the builder fetches one row more than the page.
 
-- Must be **unique** and **sequentially ordered** — a primary key (`id`) or a
-  strictly increasing timestamp. Duplicates paginate wrong **silently**.
-- Pair it with a matching `.sortBy()`/`.orderBy()` on the same field so the
-  seek position and the sort agree.
-- Timestamps work as cursors: `Date` values — and rows whose cursor field is a
-  `Date` — serialize to **ISO-8601** in the returned cursors, so cursors are
-  round-trippable and locale/timezone-independent. The serialized string is
-  accepted back as `cursor`.
+The flag for the side you came from assumes that the previous rows still exist. That is wrong only when
+they were deleted or filtered out in the meantime. For exact flags in every case, use `strict: true`. It
+sends one extra query, for one row, only when the cursor row itself is gone.
 
-```ts
-.cursorPaginate({ cursorField: 'createdAt', cursor: '2026-10-29T10:00:00.000Z' })
-```
+## What if the cursor row changes?
 
-## Numeric and date cursors
+| Since the last page, the cursor row… | Result                                                                    |
+| ------------------------------------ | ------------------------------------------------------------------------- |
+| is unchanged                         | the next page                                                             |
+| no longer matches the filter         | the next page, complete. Plain `cursor` with `skip: 1` would lose one row |
+| has a new sort value                 | the page after its new position                                           |
+| was deleted                          | an empty page: Prisma cannot find the position. Start from the first page |
 
-`meta.nextCursor` / `meta.prevCursor` are always strings (`'42'`), but Prisma
-rejects a string for an `Int`, `BigInt` or `DateTime` cursor field
-(`Expected Int, provided String`). When the cursor comes back from a query
-string, tell the builder what the column holds with `cursorType`:
+## Projections
 
-```ts
-// GET /users?after=42      (id is an Int column)
-const { data, meta } = await new QueryBuilder(prisma.user)
-  .cursorPaginate({ cursor: req.query.after, cursorType: 'number', limit: 20 })
-  .executeWithCursor();
-// meta.nextCursor === '60' → send it to the client as a string, parse it the same way
-```
-
-| `cursorType`         | Conversion                     | Use for                    |
-| -------------------- | ------------------------------ | -------------------------- |
-| `'string'` (default) | none - passed through as given | `String`/`cuid`/`uuid` ids |
-| `'number'`           | `Number(cursor)`               | `Int` / `Float` columns    |
-| `'bigint'`           | `BigInt(cursor)`               | `BigInt` columns           |
-| `'date'`             | `new Date(cursor)`             | `DateTime` columns         |
-
-A cursor that cannot be converted (`'abc'` as a number) throws a descriptive
-error from `cursorPaginate()`, before any query is sent.
-
-## Strict mode
-
-By default the edge flags are **optimistic**: `hasNextPage`/`hasPrevPage` come
-from the one-row over-fetch on the walking direction, and the opposite edge is
-approximated. In rare cases a flag can claim a page exists that turns out to
-be empty. With `strict: true` the builder spends **one extra 1-row probe
-query** to make the flags exact:
-
-```ts
-.cursorPaginate({ cursor, limit: 20, strict: true })
-```
-
-The probe is the main query with the seek replaced (same `where`, `orderBy` and
-`distinct`, whether they came from methods, `custom()` or `initialArgs`), fetches
-only the cursor field, and runs in parallel with the main query, so it stays
-correct under filters. Use it when the UI must never show a dead "next" button;
-skip it when an occasional empty fetch is acceptable and you want the minimum
-query count.
-
-## Guards
-
-- **Projection guard.** `executeWithCursor()` throws when a `.select()`
-  projection (or a `custom({ omit })`) drops `cursorField` — page cursors would
-  be built from `undefined`. It also throws, naming the field, when a returned
-  edge row has a missing or `null` cursor value (a typo in `cursorField`, a
-  nullable column) or an Invalid Date. Keep the cursor field in your
-  projection or remove it:
-
-  ```ts
-  // throws: projection drops cursorField "id"
-  new QueryBuilder(prisma.user)
-    .select({ email: true })
-    .cursorPaginate({ limit: 10 })
-    .executeWithCursor();
-  ```
-
-- **Plain `.execute()` after `.cursorPaginate()`** returns raw seek-order rows
-  _including_ the one-row over-fetch — that is the documented passthrough
-  behavior for `buildArgs()`-style use. Always use `.executeWithCursor()` for
-  trimmed, sort-ordered pages. See
-  [Known limitations](https://github.com/almamun2b/query-builder-prisma/blob/main/README.md#known-limitations).
+The cursor is read from the rows, so `cursorField` must be in the result. `select({ title: true })` without `id`
+throws an error that says so.
 
 ## Related
 
-- [Offset pagination](./pagination.md) — numbered pages + totals
-- [Sorting](./sorting.md) — stable sorts for seek queries
-- [QueryBuilder API — cursorPaginate](../api/query-builder.md#cursorpaginate)
+- [Infinite scroll and feed examples](../examples/cursor-pagination.md)
+- [Indexes and measurements](./performance.md#cursor-pagination)
+- [API: cursorPaginate](../api/query-builder.md#cursorpaginate)

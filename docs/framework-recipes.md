@@ -1,113 +1,70 @@
 ---
-description: 'Use query-builder-prisma in Next.js route handlers, NestJS services, Express, Fastify, Hono and edge runtimes.'
+title: 'Prisma pagination in Next.js, NestJS, Express, Fastify and Hono'
+description: 'Complete list endpoints with search, sorting, pagination and 400 responses for Next.js, NestJS, Express, Fastify and Hono, tested on the real frameworks.'
 ---
 
-# Prisma query builder for Next.js, NestJS and Express
+# Framework recipes
 
-The one rule that matters in every framework: **one builder instance per query —
-never share an instance across concurrent requests.** A builder accumulates
-conditions (`search`, `filter`, `range`, …) as instance state, so a shared
-instance mixes conditions between requests. Instances are cheap; create them
-where you query.
+Every recipe serves `GET /users?q=ada&sort=email&page=1&limit=20` and answers bad input with a 400. The code
+is [run against the real frameworks](https://github.com/almamun2b/query-builder-prisma/tree/main/examples/frameworks)
+in CI.
 
-## Next.js (App Router — route handlers / server actions)
+They share two functions. The first is the endpoint itself:
 
-Builders are created inside the handler, per request. Never pass a builder
-instance (it holds the delegate) across the server/client boundary — pass the
-plain result data instead.
+<<< ../examples/validation.ts#list-endpoint
 
-```ts
-// app/api/users/route.ts
-import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
-import { QueryBuilder } from 'query-builder-prisma';
+The second turns errors into responses:
 
-export async function GET(request: NextRequest) {
-  const params = request.nextUrl.searchParams;
-  // Fresh builder per request — never module-scope.
-  const qb = new QueryBuilder(prisma.user, { dialect: 'postgresql' })
-    .search({
-      searchText: params.get('q') ?? undefined,
-      fields: ['email', 'username'],
-    })
-    .sortBy({ sortBy: params.get('sort') ?? 'createdAt' })
-    .paginate({
-      page: Number(params.get('page') ?? 1),
-      limit: Number(params.get('limit') ?? 20),
-    });
+<<< ../examples/validation.ts#to-response
 
-  const { meta, data } = await qb.executeWithMeta();
-  return NextResponse.json({ meta, data }); // plain JSON, no builder objects
-}
-```
+`oneOf` is on the [validation page](./examples/validation.md#check-filter-values).
 
-Server actions follow the same pattern: build and run inside the action.
+::: warning One builder per query
+Create the builder inside the function, as above. A builder at the top of a module is shared by all requests and
+mixes their conditions.
+:::
+
+## Next.js
+
+### Route handler
+
+<<< ../examples/frameworks/nextjs-route.ts
+
+### Server Component
+
+<<< ../examples/frameworks/nextjs-page.tsx
+
+A builder cannot be passed to a Client Component. Pass the rows.
 
 ## NestJS
 
-Do **not** register a builder as a singleton provider — a singleton shares one
-instance across all requests. Either create builders where they are used, or
-provide a factory and call it per request.
+<<< ../examples/frameworks/nestjs.ts#service
 
-```ts
-// users.service.ts
-@Injectable()
-export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+Register the filter once, here on a controller or with `app.useGlobalFilters()`:
 
-  async list(dto: ListUsersDto) {
-    // Fresh builder per call — the service is a singleton, the builder is not.
-    return new QueryBuilder(this.prisma.user, { dialect: 'postgresql' })
-      .search({ searchText: dto.q, fields: ['email'] })
-      .filter({ role: dto.role })
-      .paginate({ page: dto.page, limit: dto.limit })
-      .executeWithMeta();
-  }
-}
-```
+<<< ../examples/frameworks/nestjs.ts#filter
 
-If you want an injectable seam, provide a factory instead of an instance:
+## Express
 
-```ts
-// query-builder.module.ts
-@Module({
-  providers: [
-    {
-      provide: 'QueryBuilderFactory',
-      useFactory: (prisma: PrismaService) => ({
-        for: <M extends PrismaModelDelegate>(delegate: M, options?: QueryBuilderOptions<M>) =>
-          new QueryBuilder(delegate, options),
-      }),
-      inject: [PrismaService],
-    },
-  ],
-  exports: ['QueryBuilderFactory'],
-})
-export class QueryBuilderModule {}
-```
+<<< ../examples/frameworks/express.ts
 
-The factory object is stateless and safe as a singleton; the builders it creates
-are per request by construction.
+Express can parse `?role[not]=ADMIN` into an object. `oneOf` refuses it.
 
-## Express / Fastify / Koa / Hono
+## Fastify
 
-Plain calls — create the builder inside the route handler:
+<<< ../examples/frameworks/fastify.ts
 
-```ts
-app.get('/users', async (req, res) => {
-  const { meta, data } = await new QueryBuilder(prisma.user)
-    .filter({ status: req.query.status })
-    .paginate({ page: Number(req.query.page ?? 1), limit: Number(req.query.limit ?? 20) })
-    .executeWithMeta();
-  res.json({ meta, data });
-});
-```
+## Hono
 
-## Edge runtimes (Vercel Edge, Cloudflare Workers, Bun, Deno)
+<<< ../examples/frameworks/hono.ts
 
-Nothing extra: the package has zero Node-API usage and ships pure ESM + CJS.
-Deno consumes it via the npm specifier:
+## Edge runtimes
 
-```ts
-import { QueryBuilder } from 'npm:query-builder-prisma';
-```
+The package uses no Node.js API, so it runs on Cloudflare Workers, Vercel Edge, Deno and Bun. Your Prisma client
+has to support the runtime as well: use a
+[driver adapter](https://www.prisma.io/docs/orm/v7/core-concepts/supported-databases/database-drivers).
+
+## Related
+
+- [Validation and errors](./examples/validation.md)
+- [Getting started](./getting-started.md)

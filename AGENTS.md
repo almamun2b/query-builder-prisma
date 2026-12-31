@@ -6,15 +6,22 @@ Big-picture design: [ARCHITECTURE.md](./ARCHITECTURE.md).
 ## What this is
 
 `query-builder-prisma` — a zero-coupling, fluent, type-safe query
-builder that wraps any Prisma model delegate. It imports nothing from Prisma; all
+builder for Prisma Client 5, 6 and 7 (Prisma 8 has no `findMany` and is not supported). It imports nothing from Prisma; all
 types are derived structurally from the delegate the user passes in. That is the
 product's entire moat — every rule below protects it.
 
 ## Commands
 
-- `npm run verify` — the full gate: lint → typecheck → test → build. CI
-  (`.github/workflows/ci.yml`) runs the same four steps; `prepublishOnly` runs it
-  too. A change is not done until this is green.
+- `npm run verify` — the main gate: lint → typecheck → test → build. A change is not done until this is
+  green. CI (`.github/workflows/ci.yml`) runs it too, plus the jobs below; `ci-ok` sums them up.
+- `npm run lint:package` and `npm run smoke` — check the packed package (exports, types, ESM and CJS) after a
+  build. CI runs the smoke test on Node 18, 20 and 26.
+- `compat/` — the built package against real Prisma clients: `cd compat && node setup.mjs 7 sqlite && npm test`
+  (5, 6 or 7; `postgresql` needs `DATABASE_URL` to an **empty** database). Run it for every change to pagination,
+  search or projection types.
+- `examples/frameworks/` — the recipes on real frameworks: `npm install && npm test` there.
+- `node scripts/check-release-intent.mjs origin/main` — fails when `src/` changed but no commit would release it
+  (it happened after 0.3.2: fixes in a commit typed `docs:` never reached npm). CI runs it on pull requests.
 - Run a single test file: `npx vitest run test/unit/conditions.test.ts`.
 - Watch mode: `npm run test:watch`.
 - Local gates (husky, installed by the `prepare` script; none of these run in
@@ -27,7 +34,7 @@ product's entire moat — every rule below protects it.
 - Releases are automatic: semantic-release (`.github/workflows/release.yml`,
   config in `.releaserc.json`) publishes on every push to `main` whose
   Conventional Commits warrant a version — `fix:` → patch, `feat:` → minor,
-  `feat!:`/`BREAKING CHANGE:` → major; `chore:`/`docs:`/`ci:`/`test:` never
+  `feat!:`/`BREAKING CHANGE:` → minor while on 0.x (see below); `chore:`/`docs:`/`ci:`/`test:` never
   release. Publishing is tokenless (npm trusted publishing/OIDC bound to
   `release.yml` — there is no `NPM_TOKEN`; never rename that file without
   updating npm). Never run `npm publish` or `npm version` by hand. `main` is protected
@@ -44,7 +51,7 @@ product's entire moat — every rule below protects it.
   and unpublished on 2026-11-01, and `1.1.0` (published hours later from the
   pre-revert history) was unpublished the same day — and npm never re-allows an
   unpublished version string. Two standing rules follow. Never delete a
-  published `v*` tag — semantic-release reads tags as release history, and with
+  `v*` tag whose version is on npm — semantic-release reads tags as release history, and with
   none it computes a first release of `1.0.0`, which npm rejects (`E400 Cannot
 publish over previously published version`). And when the library finally
   leaves 0.x, it must go straight to `2.0.0`: push a fence tag on the commit
@@ -59,7 +66,7 @@ publish over previously published version`). And when the library finally
   entry as part of going stable: with the remap active, the 2.0.0 fence path
   above would itself compute `1.1.0` and fail.
 
-No Prisma install or database is ever required. All tests use hand-written fake
+No Prisma install or database is ever required for `npm test`. Its tests use hand-written fake
 delegates (`test/helpers/fake-delegate.ts`) — this is deliberate: the suite
 doubles as the zero-coupling proof.
 
@@ -104,10 +111,12 @@ dual ESM+CJS). Details and layer boundaries: [ARCHITECTURE.md](./ARCHITECTURE.md
 
 - Real source is `src/`, and everything public must be re-exported from
   `src/index.ts` (tsup builds dual ESM+CJS from that single entry).
-- `test/types/*.type-test.ts` files are **compile-time only**: vitest only
-  includes `test/**/*.test.ts`, so type tests are verified by
-  `npm run typecheck` (tsconfig includes `test/`). They use the hand-rolled
-  `Expect<Equal<A, B>>` pattern — there is no `expect-type` dependency.
+- `test/types/*.type-test.ts` files are **compile-time only**: vitest only includes `test/**/*.test.ts`, so
+  `npm run typecheck` verifies them. They use the hand-rolled `Expect<Equal<A, B>>` pattern.
+- `examples/*.ts` is the code of the docs pages, imported with `<<< …#region`. `test/examples/` runs all of it.
+  Change the example, not a copy in the docs.
+- The README sections `Behavior contracts` and `Known limitations` are included in the docs site through their
+  `#region` comments. Links in them must be absolute (`https://almamun2b.github.io/…`).
 - `dist/` is build output — never source; do not edit or import from it.
 
 ## AI agent tooling (Claude Code)
@@ -157,5 +166,6 @@ dual ESM+CJS). Details and layer boundaries: [ARCHITECTURE.md](./ARCHITECTURE.md
 3. No database names in `src/core/` or `src/types/`.
 4. New public API re-exported from `src/index.ts`; README contracts updated if
    semantics changed.
-5. New behavior has a unit test; new/changed projection shapes have a
+5. Behavior that depends on Prisma or a database has a test in `compat/`.
+6. New behavior has a unit test; new/changed projection shapes have a
    `test/types/*.type-test.ts` assertion.

@@ -1,4 +1,5 @@
 /** Build-time condition assembly helpers used by the QueryBuilder core. */
+import { QueryInputError } from './errors';
 
 /**
  * Keys we refuse to build into queries: assigning `'__proto__'` would set a prototype instead of
@@ -9,7 +10,8 @@ const DANGEROUS_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor',
 
 function assertSafeKey(key: string): void {
   if (DANGEROUS_KEYS.has(key)) {
-    throw new Error(
+    throw new QueryInputError(
+      key,
       `Refused key "${key}": it can pollute object prototypes. Remove it from the input ` +
         '(filters, ranges, sort paths and custom args) instead of passing user data through unchecked.',
     );
@@ -91,12 +93,18 @@ export function expandDotPath(path: string, leaf: unknown): Record<string, unkno
  * AND-combine accumulated conditions with an optional seeded `where`.
  * A single condition is returned unwrapped (semantically identical to an
  * `AND` of one); zero conditions yields `undefined` (no `where` at all).
+ *
+ * Every condition is shallow-copied: the result is handed out by `buildArgs()`, and changing it
+ * must not reach back into the builder.
  */
 export function combineAnd(
   conditions: readonly object[],
   customWhere?: unknown,
 ): object | undefined {
-  const all: object[] = isPlainObject(customWhere) ? [customWhere, ...conditions] : [...conditions];
+  const all: object[] = conditions.map((condition) => ({ ...condition }));
+  if (isPlainObject(customWhere)) {
+    all.unshift({ ...customWhere });
+  }
   if (all.length === 0) {
     return undefined;
   }

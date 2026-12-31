@@ -21,13 +21,23 @@ export type CursorType = 'string' | 'number' | 'bigint' | 'date';
 export type CursorValue = string | number | bigint | Date;
 
 /** A single numeric/date/string bound used by `QueryBuilder.range()`. */
-export type RangeBound = string | number | Date;
+export type RangeBound = string | number | bigint | Date;
 
-/** Open/closed bounds for one field path. Omitted bounds are skipped. */
+/** Open/closed bounds for one field path. Omitted (`undefined` or `null`) bounds are skipped. */
 export interface RangeInput {
-  from?: RangeBound | undefined;
-  to?: RangeBound | undefined;
+  from?: RangeBound | null | undefined;
+  to?: RangeBound | null | undefined;
 }
+
+/**
+ * A page number or page size. Numeric strings (`'2'`, straight from a query string) are read as
+ * numbers; `null` and `undefined` mean "use the default".
+ */
+export type PageNumberInput = number | string | null | undefined;
+
+/** A field for `.search()`: a `where` key, or a dot path that starts with one (`'profile.bio'`). */
+export type SearchFieldOf<D extends PrismaModelDelegate> =
+  WhereKeyOf<D> | `${WhereKeyOf<D>}.${string}`;
 
 /** Offset pagination metadata returned by `executeWithMeta()`. */
 export interface PaginationMeta {

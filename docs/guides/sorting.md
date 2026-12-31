@@ -1,80 +1,58 @@
 ---
-description: 'Sort Prisma queries with sortBy and orderBy, including dot-path sorting on to-one relations.'
+title: 'Dynamic orderBy in Prisma: sort by a parameter'
+description: 'Sort Prisma queries by a request parameter with an allow-list, by relation fields and by several keys, and keep pages stable with a tie-breaker.'
 ---
 
-# Sorting in Prisma
+# Sorting
 
-Two methods set `orderBy`. `.sortBy()` is single-key sugar fed by free-form
-input (sort dropdowns, query params); `.orderBy()` takes the full Prisma shape.
-**The latest of the two calls wins**, so a default set in one place can be
-overridden later in the chain.
-
-## `.sortBy()` — single key + direction
+## sortBy: one key
 
 ```ts
-sortBy(params: { sortBy?: OrderKeyOf<D> | (string & {}); sortOrder?: SortOrder }): this
+.sortBy({ sortBy: 'createdAt' }) // orderBy: { createdAt: 'desc' }
+.sortBy({ sortBy: 'profile.followers', sortOrder: 'asc' }) // to-one relation
 ```
+
+- The default order is `'desc'`, newest first. SQL defaults to ascending.
+- Without `sortBy` (or with an empty string) nothing happens.
+- A `sortOrder` other than `'asc'` or `'desc'` throws a `QueryInputError`.
+
+### When the field comes from a request
+
+Pass `allowed`:
 
 ```ts
-.sortBy({ sortBy: 'createdAt', sortOrder: 'desc' })
-// orderBy: { createdAt: 'desc' }
+.sortBy({ sortBy: query.sort, sortOrder: query.order, allowed: ['createdAt', 'email'] })
 ```
 
-Behavior:
+A field outside the list throws a `QueryInputError`, which you [answer with a 400](../examples/validation.md).
+Without the list, a client can sort by any column, `passwordHash` included, and read information out of
+the order.
 
-- `sortOrder` defaults to `'desc'` when omitted.
-- **No-op when `sortBy` is not provided** — safe to forward optional input:
-  `.sortBy({ sortBy: params.get('sort') ?? undefined })`.
-- **Dot paths expand** like `.range()`: `'avatar.size'` →
-  `{ avatar: { size: 'desc' } }`.
-- The key is typed as `OrderKeyOf<D>` (every key Prisma allows in `orderBy`);
-  `(string & {})` keeps autocompletion while still accepting dynamic strings.
-
-## `.orderBy()` — the full Prisma shape
+## orderBy: the full Prisma shape
 
 ```ts
-orderBy(order: OrderByOf<D>): this
+.orderBy([{ role: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }])
+.orderBy({ name: { sort: 'asc', nulls: 'last' } })
+.orderBy({ posts: { _count: 'desc' } })
 ```
 
-For multi-key sorts and nested relation orders, passed through verbatim:
+The last call to `sortBy()` or `orderBy()` counts. Both beat `custom({ orderBy })`.
+
+## Equal values and pages
+
+When rows share a sort value, a database may return them in a different order for each query. Across
+pages, that shows some rows twice and others never.
+
+- **Cursor pagination**: the builder adds the cursor field as the last key.
+- **Offset pagination**: add a unique key yourself.
 
 ```ts
-.orderBy([{ role: 'asc' }, { createdAt: 'desc' }])       // multi-key
-.orderBy({ posts: { _count: 'desc' } })                  // relation order
+.orderBy([{ createdAt: 'desc' }, { id: 'desc' }])
 ```
 
-## Precedence
-
-Both methods write the same internal `orderBy` slot — the last call wins — and
-either beats an `orderBy` coming in through `.custom()`:
-
-```ts
-new QueryBuilder(prisma.user).custom({ orderBy: { id: 'asc' } }).sortBy({ sortBy: 'createdAt' }); // wins → orderBy: { createdAt: 'desc' }
-```
-
-Explicit builder methods always beat `.custom()` args, regardless of call
-order — see the [Behavior contracts](https://github.com/almamun2b/query-builder-prisma/blob/main/README.md#behavior-contracts).
-
-## Sorting for cursor pagination
-
-Cursor ("seek") pagination walks the result set in the configured sort order.
-Pair `cursorPaginate`'s `cursorField` with a matching `.sortBy()` /
-`.orderBy()` so pages are stable and cursors land where you expect:
-
-```ts
-new QueryBuilder(prisma.user)
-  .sortBy({ sortBy: 'createdAt', sortOrder: 'desc' })
-  .cursorPaginate({ cursorField: 'createdAt', limit: 20 })
-  .executeWithCursor();
-```
-
-`cursorField` must be unique and sequentially ordered (a primary key or a
-strictly increasing timestamp) — duplicates paginate wrong silently. See
-[Cursor pagination](./cursor-pagination.md).
+An index on the same columns in the same order keeps this fast. See [Performance](./performance.md).
 
 ## Related
 
-- [Filtering and search](./filtering.md)
-- [Cursor pagination](./cursor-pagination.md)
-- [QueryBuilder API — sortBy](../api/query-builder.md#sortby) /
-  [orderBy](../api/query-builder.md#orderby)
+- [Sorting examples](../examples/sorting.md)
+- [API: sortBy](../api/query-builder.md#sortby), [orderBy](../api/query-builder.md#orderby)

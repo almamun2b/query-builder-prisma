@@ -1,0 +1,6 @@
+node_modules/
+package-lock.json
+schema.prisma
+prisma.config.mjs
+*.db
+*.db-journal

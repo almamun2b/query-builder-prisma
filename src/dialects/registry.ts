@@ -1,5 +1,5 @@
 import { DIALECT_CAPABILITIES } from './capabilities';
-import type { DialectCapabilities } from './capabilities';
+import type { Dialect, DialectCapabilities } from './capabilities';
 import { detectDialect } from './detect';
 
 /*
@@ -47,7 +47,9 @@ export function registerDialect(name: string, capabilities: DialectCapabilities)
 }
 
 /** Set the global default dialect for all builders that do not override it. */
-export function configQueryBuilder(options: { dialect?: string | undefined }): void {
+export function configQueryBuilder(options: {
+  dialect?: Dialect | (string & {}) | undefined;
+}): void {
   state().globalDialect = options.dialect;
 }
 

@@ -1,431 +1,234 @@
 ---
-description: 'Every method of the query-builder-prisma QueryBuilder class: search, filter, range, sortBy, paginate, cursorPaginate, select, include, execute.'
+title: 'QueryBuilder API reference'
+description: 'Every method of QueryBuilder with its parameters, defaults and errors: search, filter, range, sortBy, paginate, cursorPaginate, select, execute.'
 ---
 
-# QueryBuilder API reference
-
-The fluent builder. Constructed with a model delegate, chained to describe the
-query, and executed with one of the terminal methods. All option and result
-types are derived structurally from the delegate — nothing is imported from
-Prisma.
+# QueryBuilder
 
 ```ts
 import { QueryBuilder } from 'query-builder-prisma';
-
-const result = await new QueryBuilder(prisma.user, { dialect: 'postgresql' })
-  .search({ searchText: q, fields: ['email'] })
-  .filter({ status })
-  .sortBy({ sortBy: 'createdAt' })
-  .paginate({ page: 1, limit: 20 })
-  .select({ id: true, email: true })
-  .executeWithMeta();
 ```
 
-- **Type parameters:** `D` — the model delegate (e.g. `typeof prisma.user`);
-  `TArgs` — the accumulated `findMany` args, threaded by `.select()`/`.include()`
-  to narrow result types.
-- **State:** one builder accumulates one query. Instances are cheap; never
-  share one across concurrent requests (see
-  [Advanced patterns](../guides/advanced.md#one-builder-per-query)).
+A builder describes one query. Methods that build return a builder, and methods that execute return a promise.
+Create a new builder for each query.
 
-Chain methods do no I/O; terminal methods run the query. Methods that keep the
-result type (`filter`, `where`, `range`, `search`, `sortBy`, `orderBy`,
-`paginate`, `cursorPaginate`, `custom` without a projection) mutate and return
-`this`. Methods that change the result type - `select`, `include` and a
-`custom` call carrying a `select`/`include` - return a **new, independent
-builder** and leave the original untouched, so always use the returned value.
-`clone()` makes the same copy explicitly.
+| Build                                                                                                                                                                                                                                                                           | Execute                                                                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [search](#search) · [filter](#filter) · [range](#range) · [where](#where) · [sortBy](#sortby) · [orderBy](#orderby) · [paginate](#paginate) · [cursorPaginate](#cursorpaginate) · [select](#select) · [include](#include) · [omit](#omit) · [custom](#custom) · [clone](#clone) | [execute](#execute) · [executeWithMeta](#executewithmeta) · [executeWithCursor](#executewithcursor) · [first](#first) · [firstOrThrow](#firstorthrow) · [count](#count) · [buildArgs](#buildargs) |
 
 ## constructor
 
 ```ts
-constructor(delegate: D, options?: QueryBuilderOptions<D>)
+new QueryBuilder(delegate, options?)
 ```
 
-| Parameter  | Type                                                       | Description                               |
-| ---------- | ---------------------------------------------------------- | ----------------------------------------- |
-| `delegate` | `D`                                                        | The model delegate, e.g. `prisma.user`    |
-| `options`  | [`QueryBuilderOptions<D>`](./types.md#querybuilderoptions) | `initialArgs`, `dialect`, `strictNumbers` |
+| Option          | Type            | Default       | Meaning                                                                                       |
+| --------------- | --------------- | ------------- | --------------------------------------------------------------------------------------------- |
+| `dialect`       | `string`        | global config | the database, see [Databases](../guides/dialects.md)                                          |
+| `initialArgs`   | `findMany` args | –             | defaults for the query. Its `where` always applies                                            |
+| `strictNumbers` | `boolean`       | `false`       | throw on [page numbers out of range](../guides/pagination.md#limits) instead of clamping them |
+
+`delegate` is a Prisma model such as `prisma.user`, from a transaction or an extended client too.
+
+## search
 
 ```ts
-new QueryBuilder(prisma.user, {
-  initialArgs: { where: { deletedAt: null } }, // seed where, AND-ed in front
-  dialect: 'postgresql', // per-builder dialect override
-  strictNumbers: true, // throw on out-of-range numbers
-});
+search({ searchText?: string | null, fields: string[] })
 ```
 
----
+Adds one condition: any of `fields` contains `searchText`, ignoring case where the database allows it.
 
-## Chain methods
+- Fields are string columns, or dot paths to a to-one relation (`'profile.bio'`).
+- `undefined`, `null`, an empty text or only spaces adds nothing.
+- **Throws** `QueryInputError` when `searchText` is not a string.
 
-## `.search()`
+[Guide](../guides/filtering.md#search) · [Examples](../examples/search-and-filter.md)
+
+## filter
 
 ```ts
-search(params: { searchText?: string | undefined; fields: WhereKeyOf<D>[] }): this
+filter({ role: 'ADMIN', status: undefined, views: { gte: 10 } });
 ```
 
-Case-insensitive `contains` across the given string fields, OR-ed together.
+Adds a Prisma `where` object whose top-level `undefined` values are dropped. Values can be Prisma operators, so
+[validate request input](../examples/validation.md#check-filter-values).
 
-| Parameter    | Type                  | Description                                        |
-| ------------ | --------------------- | -------------------------------------------------- |
-| `searchText` | `string \| undefined` | Text to search; empty/whitespace adds no condition |
-| `fields`     | `WhereKeyOf<D>[]`     | Scalar **string** fields to search                 |
-
-- Dialect-aware: emits `mode: 'insensitive'` only on postgresql /
-  cockroachdb / mongodb; elsewhere relies on collation (see
-  [Dialects](../guides/dialects.md)).
-- Relation keys compile but throw at Prisma runtime — pass scalar strings only.
+## range
 
 ```ts
-.search({ searchText: 'ada', fields: ['email', 'username'] })
+range({ createdAt: { from, to }, 'profile.followers': { from: 100 } });
 ```
 
-## `.filter()`
+Adds `gte` for `from` and `lte` for `to`. Bounds are numbers, bigints, strings or dates. A bound that is `undefined` or
+`null` is skipped. Keys can be dot paths to a to-one relation.
+
+## where
 
 ```ts
-filter(filters: FilterInput<D>): this
+where({ OR: [{ name: null }, { posts: { none: {} } }] });
 ```
 
-Adds a partial Prisma `where`; `undefined` values are stripped, so optional
-query params can be forwarded directly. Dangerous keys
-(`__proto__`/`constructor`/`prototype`) throw.
+Adds any Prisma condition, typed for the model.
+
+## sortBy
 
 ```ts
-.filter({ role: dto.role, status: dto.status, deletedAt: undefined })
+sortBy({ sortBy?: string | null, sortOrder?: 'asc' | 'desc' | null, allowed?: string[] })
 ```
 
-## `.range()`
+Sorts by one field or dot path. The default order is `'desc'`. Without `sortBy` it does nothing.
+
+- **Throws** `QueryInputError` when the field is not in `allowed`, when it is not a string, or when `sortOrder` is
+  something else.
+
+[Guide](../guides/sorting.md) · [Examples](../examples/sorting.md)
+
+## orderBy
 
 ```ts
-range(ranges: Record<string, RangeInput>): this
+orderBy([{ role: 'asc' }, { createdAt: 'desc' }]);
 ```
 
-Adds `gte`/`lte` conditions. Keys may be dot paths into to-one relations /
-nested objects; a field is only added when at least one bound is present.
+Sets the full Prisma `orderBy`. Of `sortBy()` and `orderBy()`, the last call counts.
 
-| Key      | Value                                    |
-| -------- | ---------------------------------------- |
-| any path | `{ from?: RangeBound; to?: RangeBound }` |
+## paginate
 
 ```ts
-.range({ createdAt: { from, to }, 'avatar.size': { from: minSize } })
+paginate({ page?: number | string | null, limit?: number | string | null })
 ```
 
-To-many relation filtering: use [`.where()`](#where) with Prisma relation
-filters (`some`/`none`/`every`).
+Page numbers, starting at 1. Defaults: page 1, limit 10. The limit is at most 1,000, and at most 100,000 rows are
+skipped.
 
-## `.where()`
+- **Throws** `QueryInputError` for values out of range, with `strictNumbers` only.
+
+[Guide](../guides/pagination.md) · [Examples](../examples/offset-pagination.md)
+
+## cursorPaginate
 
 ```ts
-where(condition: WhereOf<D>): this
+cursorPaginate({ cursor?, cursorType?, limit?, direction?, cursorField?, strict? })
 ```
 
-Adds an arbitrary, fully-typed Prisma `where` condition. Top-level `undefined`
-values are stripped.
+| Option        | Type                                         | Default     | Meaning                                                                                                     |
+| ------------- | -------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------- |
+| `cursor`      | `string \| number \| bigint \| Date \| null` | first page  | `meta.nextCursor` or `meta.prevCursor` from another page                                                    |
+| `cursorType`  | `'string' \| 'number' \| 'bigint' \| 'date'` | `'string'`  | what the cursor column holds                                                                                |
+| `limit`       | `number \| string`                           | 10          | page size, at most 1,000                                                                                    |
+| `direction`   | `'forward' \| 'backward'`                    | `'forward'` | `'backward'` returns the rows before the cursor                                                             |
+| `cursorField` | `string`                                     | `'id'`      | a unique column. It does not have to be the sort column                                                     |
+| `strict`      | `boolean`                                    | `false`     | make both [page flags](../guides/cursor-pagination.md#are-the-page-flags-exact) exact, even after deletions |
+
+- **Throws** `QueryInputError` when the cursor does not fit `cursorType`.
+
+Run it with [`executeWithCursor()`](#executewithcursor). It beats `paginate()` when both are set.
+
+[Guide](../guides/cursor-pagination.md) · [Examples](../examples/cursor-pagination.md)
+
+## select
 
 ```ts
-.where({ posts: { some: { status: 'PUBLISHED' } }, verified: true })
+select({ id: true, profile: { select: { city: true } } });
 ```
 
-## `.sortBy()`
+Returns a **new builder** whose rows have only these fields. Clears `include()` and `omit()`.
+
+## include
 
 ```ts
-sortBy(params: { sortBy?: OrderKeyOf<D> | (string & {}); sortOrder?: SortOrder }): this
+include({ profile: true, posts: { take: 3 } });
 ```
 
-Single-key `orderBy` sugar; `sortOrder` defaults to `'desc'`; no-op without
-`sortBy`; dot paths expand like `.range()`. The latest `.sortBy()`/`.orderBy()`
-call wins.
+Returns a **new builder** whose rows also have these relations. Clears `select()`.
+
+## omit
 
 ```ts
-.sortBy({ sortBy: 'createdAt', sortOrder: 'asc' })
-.sortBy({ sortBy: 'avatar.size' })            // → { avatar: { size: 'desc' } }
+omit({ passwordHash: true });
 ```
 
-## `.orderBy()`
+Returns a **new builder** whose rows lack these fields. Clears `select()`. Needs Prisma 6.2 or later.
+
+[Guide to projections](../guides/projections.md) · [Examples](../examples/projections.md)
+
+## custom
 
 ```ts
-orderBy(order: OrderByOf<D>): this
+custom({ distinct: ['tenantId'] });
 ```
 
-Sets `orderBy` verbatim from the full Prisma shape — arrays for multi-key
-sorts, nested relation orders.
+Merges any `findMany` options. A `where` is AND-ed. Every other option loses to the matching method. With a `select` or
+`include` it returns a new builder with the matching type.
+
+## clone
 
 ```ts
-.orderBy([{ role: 'asc' }, { createdAt: 'desc' }])
-```
-
-## `.paginate()`
-
-```ts
-paginate(params: { page?: number; limit?: number }): this
-```
-
-Configures offset pagination: 1-based `page` (default 1) and page size
-`limit` (default 10). Inputs are clamped — limits into `[1, 1000]`, pages
-below 1 become 1, a page whose computed `skip` exceeds `100,000` returns an
-empty page (`take: 0`, truthful `meta.page`); with `strictNumbers: true`
-all of these throw instead (see
-[Offset pagination](../guides/pagination.md#clamping-and-limits)).
-
-Ignored whenever cursor mode is configured —
-[cursor beats offset](#cursorpaginate).
-
-## `.cursorPaginate()`
-
-```ts
-cursorPaginate(params: {
-  cursor?: string | number | bigint | Date | undefined;
-  cursorType?: CursorType;                      // 'string' (default) | 'number' | 'bigint' | 'date'
-  limit?: number;
-  direction?: CursorDirection;                  // 'forward' | 'backward'
-  cursorField?: OrderKeyOf<D> | (string & {});  // default 'id'
-  strict?: boolean;                             // default false
-}): this
-```
-
-Configures seek pagination for [`.executeWithCursor()`](#executewithcursor).
-
-| Parameter     | Description                                                                                                                                 |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cursor`      | `cursorField` value from the previous page's edge row; omit for the first page. `Date`s serialize to ISO-8601 in returned cursors.          |
-| `cursorType`  | Converts `cursor` to the type of `cursorField` (`'number'`, `'bigint'`, `'date'`) before it reaches Prisma. Default `'string'` = unchanged. |
-| `limit`       | Page size (clamped like `.paginate()`). Default 10.                                                                                         |
-| `direction`   | `'forward'` (next pages) or `'backward'` (previous pages). Output order always follows the configured sort.                                 |
-| `cursorField` | Unique, sequential column to seek on. Default `'id'`. Pair with a matching sort.                                                            |
-| `strict`      | One extra 1-row probe query to make `hasNextPage`/`hasPrevPage` exact.                                                                      |
-
-Details, walking examples and guards:
-[Cursor pagination](../guides/cursor-pagination.md).
-
-## `.select()`
-
-```ts
-select<TSelect extends SelectOf<D>>(
-  select: TSelect,
-): QueryBuilder<D, ExplicitProjection<TArgs> & { select: TSelect }>
-```
-
-Projects fields with Prisma `select`; the result type of every execute method
-narrows to exactly the selected shape. Clears any active `.include()`. Returns a
-**new builder** - the original is not modified.
-
-```ts
-.select({ id: true, email: true })
-// execute() → Promise<{ id: string; email: string }[]>
-```
-
-## `.include()`
-
-```ts
-include<TInclude extends IncludeOf<D>>(
-  include: TInclude,
-): QueryBuilder<D, ExplicitProjection<TArgs> & { include: TInclude }>
-```
-
-Returns a **new builder** (like `select()`); the original is not modified.
-
-Eager-loads relations with Prisma `include`; the result type widens with the
-included relations, nested includes keeping each level's own fields. Clears
-any active `.select()`.
-
-```ts
-.include({ posts: { include: { comments: true } } })
-// execute() → Promise<(User & { posts: (Post & { comments: Comment[] })[] })[]>
-```
-
-`_count` widens in as `Record<string, number>` and relations the row type does
-not describe are typed `unknown` (wider-but-never-wrong; see
-[Projections](../guides/projections.md#where-the-type-is-deliberately-wide)).
-
-## `.clone()`
-
-```ts
-clone(): QueryBuilder<D, TArgs>
-```
-
-An independent copy with the same filters, sorting, pagination, custom args,
-projection and cursor settings. Use it to branch one base query:
-
-```ts
-const base = new QueryBuilder(prisma.user).filter({ status: 'ACTIVE' });
 const admins = base.clone().filter({ role: 'ADMIN' });
-const names = base.select({ name: true }); // select() clones for you
 ```
 
-## `.custom()`
+Returns an independent copy.
+
+## execute
 
 ```ts
-custom<C extends FindManyArgsOf<D>>(args: C): QueryBuilder<D, …>
+const rows = await query.execute();
 ```
 
-Merges raw `findMany` args (`distinct`, `cursor`, a `where`, …):
+Runs `findMany` and returns the rows.
 
-- explicit methods beat custom args regardless of call order;
-- a literal `select`/`include` in `args` narrows the result type, unless an
-  explicit `.select()`/`.include()` exists (which wins, in the type as at
-  runtime); pass literals - an argument held in a wide variable is not tracked;
-- a custom `where` is AND-ed with the `initialArgs` seed and previous custom
-  `where`s — never replaces them;
-- `undefined` is stripped at any depth; dangerous keys throw.
+- **Throws** after `cursorPaginate()`. Use [`executeWithCursor()`](#executewithcursor).
+
+## executeWithMeta
 
 ```ts
-.custom({ distinct: ['email'], where: { verified: true } })
+const { meta, data } = await query.executeWithMeta({ includeTotal?: boolean });
+// meta: { page, limit, total, totalPage }
 ```
 
----
+Runs `findMany` and `count` in parallel. Without `paginate()` it returns page 1 with 10 rows. With
+`includeTotal: false` it skips the count, and `total` and `totalPage` are `null`.
 
-## Terminal methods
+- **Throws** after `cursorPaginate()`, and for a `distinct` query unless `includeTotal` is `false`.
 
-## `buildArgs()`
+## executeWithCursor
 
 ```ts
-buildArgs(): BuiltArgsOf<D, TArgs>
+const { meta, data } = await query.executeWithCursor();
+// meta: { limit, nextCursor, prevCursor, hasNextPage, hasPrevPage }
 ```
 
-The fully assembled `findMany` args, without executing. Useful for debugging
-and for the passthrough `prisma.user.findMany(qb.buildArgs())`, which gets
-Prisma-native inference: the tracked `select`/`include` is part of the type.
+Runs the cursor query. Rows are in the configured order in both directions. Without `cursorPaginate()` it returns the
+first page.
+
+- **Throws** when the projection leaves out `cursorField`, or a row has no value in it.
+
+## first
 
 ```ts
-const args = qb.filter({ status: 'ACTIVE' }).paginate({ page: 1, limit: 20 }).buildArgs();
-// { where: { status: 'ACTIVE' }, take: 20, skip: 0 }
+const user = await query.first(); // row or null
 ```
 
-## `execute()`
+Returns the first row of the whole result. Pagination is ignored.
+
+## firstOrThrow
+
+Like `first()`, but **throws** [`NoResultError`](./functions.md#errors) when nothing matches.
+
+## count
 
 ```ts
-async execute(): Promise<FindResultOf<D, TArgs>>
+const total = await query.count();
 ```
 
-Runs `findMany(buildArgs())` and returns the rows, typed by your projection.
-In cursor mode this returns raw seek-order rows **including the one-row
-over-fetch** — use [`executeWithCursor()`](#executewithcursor) for trimmed
-pages (documented limitation).
+Counts the rows that match the conditions. Pagination and projections are ignored.
+
+## buildArgs
 
 ```ts
-const users = await qb.select({ id: true }).execute(); // { id: string }[]
+const args = query.buildArgs();
+await prisma.user.findMany(args);
 ```
 
-## `first()`
-
-```ts
-async first(): Promise<ApplyProjection<RowElementOf<D>, TArgs> | null>
-```
-
-Runs the query forced to `take: 1` with `skip`/`cursor` removed — the first
-row of the **whole result set**, not of a configured page. Returns `null` when
-nothing matched.
-
-```ts
-const user = await qb.filter({ email }).first();
-```
-
-## `firstOrThrow()`
-
-```ts
-async firstOrThrow(): Promise<ApplyProjection<RowElementOf<D>, TArgs>>
-```
-
-Like [`first()`](#first), but throws [`NoResultError`](#noresulterror) when no
-row matched.
-
-```ts
-const user = await qb.filter({ id }).firstOrThrow(); // throws NoResultError
-```
-
-## `count()`
-
-```ts
-async count(): Promise<number>
-```
-
-Counts rows matching the current filters via `delegate.count({ where })`.
-Pagination and projections are ignored.
-
-```ts
-const total = await qb.filter({ status: 'ACTIVE' }).count();
-```
-
-## `executeWithMeta()`
-
-```ts
-async executeWithMeta<O extends { includeTotal?: boolean } = { includeTotal?: boolean }>(
-  opts?: O,
-): Promise<{ meta: MetaOf<O>; data: FindResultOf<D, TArgs> }>
-```
-
-Offset-mode execution: rows plus pagination metadata. `count()` and
-`findMany()` run in parallel.
-
-| Option                | Effect                                                                                    |
-| --------------------- | ----------------------------------------------------------------------------------------- |
-| _(none)_              | `meta: PaginationMeta` — `{ page, limit, total, totalPage }`                              |
-| `includeTotal: false` | Skips the `COUNT` query; `meta: PaginationMetaNoTotal` — `total: null`, `totalPage: null` |
-
-Behavior:
-
-- Without pagination configured, defaults to page 1, limit 10 so `meta` always
-  describes the returned data - the builder itself is not changed.
-- **Throws when cursor pagination is configured** — offset meta cannot
-  describe a seek query; use [`executeWithCursor()`](#executewithcursor).
-- With `strictNumbers: true`, an out-of-cap skip throws before the `COUNT`
-  goes out.
-
-```ts
-const { meta, data } = await qb.paginate({ page: 2, limit: 20 }).executeWithMeta();
-```
-
-## `executeWithCursor()`
-
-```ts
-async executeWithCursor(): Promise<{ meta: CursorMeta; data: FindResultOf<D, TArgs> }>
-```
-
-Cursor-mode execution: trimmed, sort-ordered page rows plus
-[`CursorMeta`](./types.md#cursormeta) (`limit`, `nextCursor`, `prevCursor`,
-`hasNextPage`, `hasPrevPage`).
-
-- Rows always follow the configured sort order, regardless of `direction`.
-- Throws when a `.select()` projection or `custom({ omit })` drops `cursorField`, or when a
-  returned edge row has a missing/`null` cursor value or an Invalid Date.
-- Callable without any `.cursorPaginate()` — paginates with defaults
-  (first page, `id`, forward; limit from `.paginate()` if set, else 10) and
-  leaves the builder unchanged.
-
-```ts
-const { meta, data } = await qb
-  .sortBy({ sortBy: 'createdAt', sortOrder: 'desc' })
-  .cursorPaginate({ cursor: prev?.meta.nextCursor, limit: 20 })
-  .executeWithCursor();
-```
-
----
-
-## `NoResultError`
-
-```ts
-class NoResultError extends Error
-```
-
-Thrown by [`firstOrThrow()`](#firstorthrow) when the query matched no rows.
-`name` is `'NoResultError'`, `message` `'Query returned no rows'` — catch it
-by type, not by message:
-
-```ts
-import { NoResultError } from 'query-builder-prisma';
-
-try {
-  user = await qb.firstOrThrow();
-} catch (e) {
-  if (e instanceof NoResultError) {
-    /* 404 */
-  }
-}
-```
-
-## `QueryBuilderOptions`
-
-Constructor options — full shape in [Types](./types.md#querybuilderoptions);
-usage under [constructor](#constructor).
+Returns the `findMany` arguments and runs nothing. Good for logs, tests, and
+[Prisma's own result type](../guides/projections.md#how-exact-are-the-types). With `cursorPaginate()` they fetch up to two
+rows more than the page.

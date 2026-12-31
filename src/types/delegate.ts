@@ -2,9 +2,8 @@
  * Structural contracts — the ONLY knowledge this package has about Prisma.
  *
  * Nothing here imports Prisma. Any object exposing `findMany` + `count` with the
- * standard Prisma delegate call shape satisfies these contracts — Prisma 5, 6, 7,
- * 8, and (per ARCHITECTURE.md, invariant 2) any future version that keeps its
- * public API.
+ * Prisma Client delegate call shape satisfies these contracts: Prisma 5, 6 and 7.
+ * Prisma 8 replaced that API (`.where(...).all()`), so its collections do not.
  */
 
 /**
@@ -31,6 +30,13 @@ export type SelectOf<D extends PrismaModelDelegate> = NonNullable<FindManyArgsOf
 /** `include` input of the model, derived from the delegate. */
 export type IncludeOf<D extends PrismaModelDelegate> = NonNullable<FindManyArgsOf<D>['include']>;
 
+/**
+ * `omit` input of the model, derived from the delegate. `never` when the delegate has no `omit`
+ * (it became generally available in Prisma 6.2).
+ */
+export type OmitOf<D extends PrismaModelDelegate> =
+  FindManyArgsOf<D> extends { omit?: infer O } ? NonNullable<O> : never;
+
 /** Scalar/relation keys that can be referenced from a model's `where` input. */
 export type WhereKeyOf<D extends PrismaModelDelegate> = keyof WhereOf<D> & string;
 
@@ -51,3 +57,23 @@ export type RowsOf<D extends PrismaModelDelegate> = Awaited<ReturnType<D['findMa
 /** A single row of the model, derived from the delegate. */
 export type RowElementOf<D extends PrismaModelDelegate> =
   RowsOf<D> extends readonly (infer E)[] ? E : never;
+
+/** What a model looks like in a generated client's type registry: scalars and related models. */
+export interface PayloadShape {
+  objects: object;
+  scalars: object;
+}
+
+/**
+ * How the projection engine walks relations. Every generated delegate (Prisma 5, 6 and 7)
+ * carries its model description under a symbol index, and its fluent API gives each relation's
+ * default row. Both are optional extras read structurally: a delegate without them (a fake, a
+ * future client) resolves to `unknown`, and its undescribed relations are typed `unknown`.
+ */
+export type RelationNodeOf<D> = D extends { [K: symbol]: { types: { payload: infer P } } }
+  ? P extends PayloadShape
+    ? { payload: P; fluent: FluentOf<D> }
+    : unknown
+  : unknown;
+
+type FluentOf<D> = D extends { findFirstOrThrow: (...args: never[]) => infer R } ? R : never;

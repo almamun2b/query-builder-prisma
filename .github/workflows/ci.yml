@@ -5,36 +5,148 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify:
     strategy:
+      fail-fast: false
       matrix:
-        # Current LTS lines. engines is still >=18, but 18/20 are EOL
-        # (Apr 2025 / Apr 2026) and no longer exercised here.
         node: [22, 24]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
+          cache: npm
       - run: npm ci
+      - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npm run lint:package # publint + arethetypeswrong on the packed tarball
+
+  # `engines` promises Node >= 18, but the dev tools need 22+. So build on 24 and
+  # load the finished package, ESM and CJS, on the old lines.
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [18, 20, 26]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node scripts/smoke.mjs
+
+  # The built package against real Prisma clients. This is the only place Prisma is
+  # installed, and it stays outside package.json: the unit suite must keep passing
+  # with no Prisma at all.
+  compat:
+    name: compat (prisma ${{ matrix.prisma }}, ${{ matrix.db }})
+    strategy:
+      fail-fast: false
+      matrix:
+        prisma: [5, 6, 7]
+        db: [sqlite, postgresql]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: compat
+          POSTGRES_DB: compat
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://postgres:compat@localhost:5432/compat
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node setup.mjs ${{ matrix.prisma }} ${{ matrix.db }}
+        working-directory: compat
+      - run: npm test
+        working-directory: compat
+      - run: npm run typecheck${{ matrix.prisma == 5 && ':5' || '' }} # .omit() exists from Prisma 6
+        working-directory: compat
+
+  # The recipes of the docs on the real Express, Fastify, Hono, NestJS and Next.js.
+  frameworks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: examples/frameworks
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm install --no-package-lock --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
 
   docs:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
+          cache: npm
       - run: npm ci
       - run: npm run docs:build # fails on dead links
 
+  # A src/ change in a commit typed docs:/refactor:/chore: would merge without ever
+  # being published (it happened: 9c8c553).
+  release-intent:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: node scripts/check-release-intent.mjs "$BASE_SHA"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
 
-  # M3 (planned): version × database integration matrix.
-  # Test apps pinned to prisma@5/6/7/8-rc × postgres/mysql/sqlite/mongodb,
-  # plus a nightly canary job against prisma@dev to catch future breakage early.
+  # One name to require in the branch ruleset, whatever the matrices above become.
+  ci-ok:
+    if: always()
+    needs: [verify, smoke, compat, frameworks, docs, release-intent]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed (or was skipped on purpose)
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1

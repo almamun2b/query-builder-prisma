@@ -1,53 +1,61 @@
 ---
-description: 'Install query-builder-prisma and run your first type-safe Prisma query with search, filters, sorting and pagination.'
+title: 'Getting started with query-builder-prisma'
+description: 'Install query-builder-prisma, set your database and build a typed Prisma query with search, filters, sorting and pagination in five minutes.'
 ---
 
-# Getting started with query-builder-prisma
-
-`query-builder-prisma` wraps any Prisma model delegate in a fluent, type-safe
-builder for search, filtering, sorting, pagination and projections. It has
-**zero Prisma imports** — all types are derived structurally from the delegate
-you pass in — so it works with every Prisma version that keeps the standard
-model-delegate call shape (5, 6, 7, 8 and future majors by design).
-
-## Requirements
-
-- Node.js ≥ 18
-- TypeScript ≥ 5 (for the type inference; plain JavaScript works too, you just
-  lose the inference)
-- A Prisma client — any version — or any object with the delegate call shape
-
-There are **no peer dependencies**: the package never imports Prisma at runtime
-or at type level, and ships dual ESM + CJS from a single entry.
+# Getting started
 
 ## Install
 
-```bash
+::: code-group
+
+```bash [npm]
 npm install query-builder-prisma
 ```
 
-Available on npm: [`query-builder-prisma`](https://www.npmjs.com/package/query-builder-prisma).
-
-```bash
-yarn add query-builder-prisma
-```
-
-```bash
+```bash [pnpm]
 pnpm add query-builder-prisma
 ```
 
-## Your first query
+```bash [yarn]
+yarn add query-builder-prisma
+```
 
-Pass a model delegate to the constructor, chain the pieces you need, and call
-one of the execute methods:
+```bash [bun]
+bun add query-builder-prisma
+```
+
+:::
+
+You need Prisma Client 5, 6 or 7 and Node.js 18 or later (or Bun, Deno, or an edge runtime).
+[Prisma 8](./guides/prisma-versions.md) has a different query API and is not supported.
+
+## Set your database once
+
+Do this where you create the client:
+
+```ts
+// src/db.ts
+import { PrismaClient } from './generated/prisma/client';
+import { configQueryBuilder } from 'query-builder-prisma';
+
+configQueryBuilder({ dialect: 'postgresql' }); // your database
+
+export const prisma = new PrismaClient(/* … */);
+```
+
+The dialect tells `search()` whether Prisma accepts `mode: 'insensitive'`. If you leave it out, searches on
+PostgreSQL, CockroachDB and MongoDB are case-sensitive. [All dialects](./guides/dialects.md)
+
+## Your first query
 
 ```ts
 import { QueryBuilder } from 'query-builder-prisma';
-import { prisma } from './lib/prisma';
+import { prisma } from './db';
 
 const { meta, data } = await new QueryBuilder(prisma.user)
-  .search({ searchText: 'ada', fields: ['email', 'username'] })
-  .filter({ role: 'ADMIN', status: 'ACTIVE' })
+  .search({ searchText: 'ada', fields: ['email', 'name'] })
+  .filter({ role: 'ADMIN' })
   .range({ createdAt: { from: new Date('2026-01-01') } })
   .sortBy({ sortBy: 'createdAt', sortOrder: 'desc' })
   .paginate({ page: 1, limit: 20 })
@@ -55,71 +63,57 @@ const { meta, data } = await new QueryBuilder(prisma.user)
   .executeWithMeta();
 
 // meta: { page: 1, limit: 20, total: 142, totalPage: 8 }
-// data: { id: string; email: string }[] — narrowed by .select()
+// data: { id: number; email: string }[]
 ```
 
-The result type of `execute()`/`executeWithMeta()` follows your `.select()` /
-`.include()` calls exactly, mirroring Prisma's own projection behavior with a
-structural type engine — without importing a single Prisma type.
+Nothing is sent until you call a method that executes:
 
-## How it executes
+| Method                                                                                             | Returns                                   |
+| -------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| [`execute()`](./api/query-builder.md#execute)                                                      | the rows                                  |
+| [`executeWithMeta()`](./api/query-builder.md#executewithmeta)                                      | rows with page, limit and total           |
+| [`executeWithCursor()`](./api/query-builder.md#executewithcursor)                                  | rows with the next and previous cursor    |
+| [`first()`](./api/query-builder.md#first), [`firstOrThrow()`](./api/query-builder.md#firstorthrow) | one row                                   |
+| [`count()`](./api/query-builder.md#count)                                                          | the number of matching rows               |
+| [`buildArgs()`](./api/query-builder.md#buildargs)                                                  | the `findMany` arguments, without a query |
 
-Nothing touches the database until you call an execute method
-(`execute`, `first`, `firstOrThrow`, `count`, `executeWithMeta`,
-`executeWithCursor`). The builder folds its state into a `findMany` args object
-and calls the delegate:
+## Use request parameters
 
-- `execute()` and friends call `delegate.findMany(args)`
-- `count()` and `executeWithMeta()` also call `delegate.count({ where })`
-
-The only requirement on the "delegate" is that call shape — which every Prisma
-model delegate satisfies on every version. That is also why the test suite can
-run with no Prisma installed at all: hand-written fakes prove the contract.
-
-## Import forms
+Optional parameters need no `if`: an `undefined` value adds no condition.
 
 ```ts
-// ESM
-import { QueryBuilder, configQueryBuilder } from 'query-builder-prisma';
+const { meta, data } = await new QueryBuilder(prisma.user)
+  .search({ searchText: query.q, fields: ['email', 'name'] })
+  .filter({ role: oneOf('role', ROLES, query.role) })
+  .sortBy({ sortBy: query.sort, allowed: ['createdAt', 'email'] })
+  .paginate({ page: query.page, limit: query.limit })
+  .executeWithMeta();
 ```
 
-```js
-// CJS
-const { QueryBuilder, configQueryBuilder } = require('query-builder-prisma');
-```
+Two rules keep this safe:
+
+1. **Validate what goes into `filter()`.** It accepts Prisma operators, and `?role[not]=ADMIN` can become
+   one. `oneOf` is a [ten-line helper](./examples/validation.md#check-filter-values).
+2. **Pass `allowed` to `sortBy()`.** Otherwise a client can sort by any column.
+
+## One builder per query
+
+A builder collects conditions. Create it where you run the query, never at the top of a module:
 
 ```ts
-// Deno (via the npm specifier)
-import { QueryBuilder } from 'npm:query-builder-prisma';
+// Wrong: every request adds its conditions to the same object
+const users = new QueryBuilder(prisma.user);
+
+// Right: a function returns a new one each time
+const users = () => new QueryBuilder(prisma.user);
 ```
 
-Edge runtimes (Vercel Edge, Cloudflare Workers, Bun, Deno) work without extra
-setup — the package has zero Node-API usage. See
-[Framework recipes](./framework-recipes.md) for framework-specific wiring.
-
-## Recommended setup
-
-1. **Configure your dialect once** (or per builder) so dialect-aware features
-   like `search()` emit valid arguments for your database:
-
-   ```ts
-   import { configQueryBuilder } from 'query-builder-prisma';
-
-   configQueryBuilder({ dialect: 'postgresql' });
-   // or per builder (recommended):
-   new QueryBuilder(prisma.user, { dialect: 'postgresql' });
-   ```
-
-   See [Dialects](./guides/dialects.md).
-
-2. **Create one builder per query.** Instances are cheap; a shared instance
-   mixes conditions between concurrent requests. See
-   [Advanced patterns](./guides/advanced.md#one-builder-per-query).
+`select()`, `include()` and `omit()` change the result type, so they return a new builder. Use the value
+they return.
 
 ## Next steps
 
-- [Filtering and search](./guides/filtering.md)
-- [Offset pagination](./guides/pagination.md) or
-  [Cursor pagination](./guides/cursor-pagination.md)
-- [Projections (select/include)](./guides/projections.md)
-- Full [API reference](./api/query-builder.md)
+- Try it without installing: [live demo](./demo.md)
+- Find your situation: [examples](./examples/index.md)
+- Wire it into [Next.js, NestJS, Express, Fastify or Hono](./framework-recipes.md)
+- Choose between [page numbers](./guides/pagination.md) and [cursors](./guides/cursor-pagination.md)

@@ -6,6 +6,7 @@ import {
   clampLimit,
   clampPage,
   serializeCursorValue,
+  dropCursorRow,
   toCursorArgs,
   toOffsetArgs,
   MAX_SKIP,
@@ -91,11 +92,10 @@ describe('toCursorArgs', () => {
   it('negative take walks backward', () => {
     expect(toCursorArgs({ cursorField: 'id', limit: 10, direction: 'backward' }).take).toBe(-11);
   });
-  it('sets cursor + skip 1 when a cursor is given', () => {
+  it('fetches the cursor row too, never skipping blindly', () => {
     expect(toCursorArgs({ cursorField: 'id', cursor: 'u9', limit: 5 })).toEqual({
-      take: 6,
+      take: 7,
       cursor: { id: 'u9' },
-      skip: 1,
     });
   });
   it('passes number and Date cursors through raw', () => {
@@ -293,5 +293,28 @@ describe('coerceCursor', () => {
 describe('serializeCursorValue for bigint', () => {
   it('serializes bigint to its decimal string', () => {
     expect(serializeCursorValue(9007199254740993n)).toBe('9007199254740993');
+  });
+});
+
+describe('dropCursorRow', () => {
+  const rows = [{ id: 1 }, { id: 2 }, { id: 3 }];
+  it('drops the row nearest to the cursor, and only when it is the cursor row', () => {
+    expect(dropCursorRow(rows, 1, 'id', 'forward')).toEqual({
+      rows: [{ id: 2 }, { id: 3 }],
+      found: true,
+    });
+    expect(dropCursorRow(rows, '3', 'id', 'backward')).toEqual({
+      rows: [{ id: 1 }, { id: 2 }],
+      found: true,
+    });
+    expect(dropCursorRow(rows, 0, 'id', 'forward')).toEqual({ rows, found: false });
+    expect(dropCursorRow(rows, undefined, 'id', 'forward')).toEqual({ rows, found: false });
+    expect(dropCursorRow([], 1, 'id', 'forward')).toEqual({ rows: [], found: false });
+  });
+  it('compares dates by instant, whatever the spelling', () => {
+    const at = new Date('2026-01-01T00:00:00.000Z');
+    for (const cursor of [at, '2026-01-01T00:00:00Z', '2026-01-01T01:00:00+01:00']) {
+      expect(dropCursorRow([{ at }], cursor, 'at', 'forward').found).toBe(true);
+    }
   });
 });
