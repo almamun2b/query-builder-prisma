@@ -1,0 +1,29 @@
+{
+  "name": "query-builder-prisma-framework-examples",
+  "private": true,
+  "type": "module",
+  "description": "The framework recipes of the docs, type-checked and run against the real frameworks. Not published.",
+  "scripts": {
+    "test": "tsx --test frameworks.test.ts",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@nestjs/common": "^12.8.0",
+    "@nestjs/core": "^12.8.0",
+    "@nestjs/platform-express": "^12.8.0",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "express": "^5.3.0",
+    "fastify": "^5.12.10",
+    "hono": "^5.0.7",
+    "next": "^16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "tsx": "^4.23.18",
+    "typescript": "~6.0.3"
+  }
+}

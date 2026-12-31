@@ -97,6 +97,22 @@ jobs:
       - run: npm run typecheck${{ matrix.prisma == 5 && ':5' || '' }} # .omit() exists from Prisma 6
         working-directory: compat
 
+  # The recipes of the docs on the real Express, Fastify, Hono, NestJS and Next.js.
+  frameworks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: examples/frameworks
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm install --no-package-lock --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+
   docs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -127,7 +143,7 @@ jobs:
   # One name to require in the branch ruleset, whatever the matrices above become.
   ci-ok:
     if: always()
-    needs: [verify, smoke, compat, docs, release-intent]
+    needs: [verify, smoke, compat, frameworks, docs, release-intent]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

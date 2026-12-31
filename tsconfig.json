@@ -10,7 +10,11 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": []
+    "types": [],
+    // The examples import the package by name, exactly as users do.
+    "paths": { "query-builder-prisma": ["./src/index.ts"] }
   },
-  "include": ["src", "test", "tsup.config.ts", "vitest.config.ts"]
+  "include": ["src", "test", "tsup.config.ts", "vitest.config.ts"],
+  // Checked by examples/tsconfig.json: they use web APIs, which src/ must not.
+  "exclude": ["test/examples"]
 }

@@ -80,7 +80,7 @@
   "sideEffects": false,
   "scripts": {
     "build": "tsup",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p examples",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "eslint .",
