@@ -149,8 +149,9 @@ BREAKING CHANGE: কী ভাঙল আর ব্যবহারকারী �
 **Breaking হলে `BREAKING CHANGE:` footer-ও লিখুন।** `!` দিলেই রিলিজ হয়, কিন্তু footer-এর লেখাটা release notes-এ
 ব্যবহারকারী দেখতে পায়।
 
-**Revert করতে `git revert` ব্যবহার করুন।** হাতে `revert: ...` লিখলে, আর বডিতে `This reverts commit <sha>.` না থাকলে,
-CI পার হবে কিন্তু **রিলিজ হবে না**।
+**Revert করতে `git revert` ব্যবহার করুন।** রিলিজ হয় শুধু তখন, যখন বডিতে `This reverts commit <sha>.` থাকে, যেটা
+`git revert` নিজেই লিখে দেয়। হাতে লেখা `revert: ...`-এ ওই লাইন না থাকলে **রিলিজ হবে না**, আর `src/` বদলালে
+`release-intent` check PR আটকে দেবে।
 
 ```bash
 git revert <sha>

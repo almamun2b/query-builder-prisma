@@ -24,7 +24,8 @@ describe('check-release-intent', () => {
   it('reads breaking markers wherever Conventional Commits allows them', () => {
     expect(releases('refactor!: drop it')).toBe(true);
     expect(releases('refactor: drop it\n\nBREAKING CHANGE: gone')).toBe(true);
-    expect(releases('Revert "fix: cursor"')).toBe(true);
+    expect(releases('Revert "fix: cursor"\n\nThis reverts commit 1234567.')).toBe(true);
+    expect(releases('Revert "fix: cursor"')).toBe(false); // the release tool ignores it too
     expect(releases('docs: mention a breaking change')).toBe(false);
   });
 });

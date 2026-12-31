@@ -12,10 +12,14 @@ import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 /** Commit types that produce a release with this repo's `.releaserc.json`. */
-const RELEASING = /^(feat|fix|perf|revert)(\([^)]*\))?!?:/;
+const RELEASING = /^(feat|fix|perf)(\([^)]*\))?!?:/;
 const BREAKING_HEADER = /^[a-z]+(\([^)]*\))?!:/;
 const BREAKING_FOOTER = /^BREAKING[ -]CHANGE: /m;
-const GIT_REVERT = /^Revert "/;
+/**
+ * A revert releases only when the body names the reverted commit, as `git revert` writes it. This is
+ * the analyzer's own pattern: a hand-written `revert: ...` without that line releases nothing.
+ */
+const REVERT = /^(?:Revert|revert:)\s"?([\s\S]+?)"?\s*This reverts commit (\w*)\./i;
 
 /** What ends up in the npm tarball and changes how it behaves. */
 const isPublishedCode = (file) => file.startsWith('src/');
@@ -26,7 +30,7 @@ export const releases = (message) => {
     RELEASING.test(header) ||
     BREAKING_HEADER.test(header) ||
     BREAKING_FOOTER.test(message) ||
-    GIT_REVERT.test(header)
+    REVERT.test(message)
   );
 };
 

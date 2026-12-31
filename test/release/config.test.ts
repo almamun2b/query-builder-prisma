@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { releases } from '../../scripts/check-release-intent.mjs';
 
 // Runs semantic-release's own analyzer with the real .releaserc.json: the version a commit
 // produces is decided there, not by commitlint or by the release-intent script.
@@ -36,5 +37,25 @@ describe('release config', () => {
     ['build(deps): bump', null],
   ])('%j releases %s', async (message, expected) => {
     expect(await releaseType(message)).toBe(expected);
+  });
+});
+
+// The pull request check does not run the analyzer (that job installs nothing), so it has to agree
+// with it. If it says "releases" where the analyzer does not, a src/ change is merged unpublished.
+describe('release-intent check', () => {
+  it.each([
+    'feat: a',
+    'fix(core): a',
+    'docs: a',
+    'chore!: a',
+    'fix: x\n\nBREAKING CHANGE: y',
+    'revert: feat: a',
+    'revert: feat: a\n\nThis reverts commit 1234567.',
+    'Revert "feat: a"',
+    'Revert "feat: a"\n\nThis reverts commit 1234567.',
+    'Revert "docs: a"\n\nThis reverts commit 1234567.',
+    'revert(core): a\n\nThis reverts commit 1234567.',
+  ])('agrees with the analyzer on %j', async (message) => {
+    expect(releases(message)).toBe((await releaseType(message)) !== null);
   });
 });
