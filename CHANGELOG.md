@@ -5,7 +5,7 @@ Notable changes to `query-builder-prisma`. Format follows
 over the public surface (`src/index.ts` exports) plus the README behavior
 contracts.
 
-## [Unreleased]
+## [0.4.1] — 2026-12-31
 
 ### Documentation
 
