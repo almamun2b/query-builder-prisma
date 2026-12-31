@@ -25,7 +25,8 @@ The attack surface is intentionally small, and worth keeping that way:
   validated before it gets there. This is documented behavior, not a vulnerability:
   [Validation](https://almamun2b.github.io/query-builder-prisma/examples/validation).
 
-Known hardening items are documented in the README (`Known limitations`).
+Known hardening items are listed in
+[Known limitations](https://almamun2b.github.io/query-builder-prisma/known-limitations).
 
 ## Supported versions
 

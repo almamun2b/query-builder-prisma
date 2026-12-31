@@ -52,7 +52,7 @@ git switch -c fix/short-description
 
 ### ১.৩ কোড, টেস্ট, ডক
 
-- আচরণ বদলালে টেস্ট যোগ করুন, আর README-র "Behavior contracts" বা "Known limitations" আপডেট করুন।
+- আচরণ বদলালে টেস্ট যোগ করুন, আর `docs/behavior-contracts.md` বা `docs/known-limitations.md` আপডেট করুন।
 - ব্যবহারকারীর জন্য উল্লেখযোগ্য বদল হলে `CHANGELOG.md`-এর `## [Unreleased]`-এ লিখুন।
 
 Push করার আগে:

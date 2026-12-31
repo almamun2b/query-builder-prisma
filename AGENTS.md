@@ -99,12 +99,12 @@ dual ESM+CJS). Details and layer boundaries: [ARCHITECTURE.md](./ARCHITECTURE.md
 
 ## Before you change code
 
-- Known limitations live in the README (`Known limitations` section) — do not
-  extend one's code path silently; fixing one means updating the README and
+- Known limitations live in `docs/known-limitations.md` — do not
+  extend one's code path silently; fixing one means updating that page and
   adding a regression test in the same change.
 - Statefulness is a documented contract: one builder per query, instances are
   cheap. Do not add module-scope mutable state (dual-package hazard).
-- Behavior changes must update the README "Behavior contracts" section in the
+- Behavior changes must update `docs/behavior-contracts.md` in the
   same change — the docs assert what is true, not what is intended.
 
 ## Layout quirks
@@ -115,14 +115,14 @@ dual ESM+CJS). Details and layer boundaries: [ARCHITECTURE.md](./ARCHITECTURE.md
   `npm run typecheck` verifies them. They use the hand-rolled `Expect<Equal<A, B>>` pattern.
 - `examples/*.ts` is the code of the docs pages, imported with `<<< …#region`. `test/examples/` runs all of it.
   Change the example, not a copy in the docs.
-- The README sections `Behavior contracts` and `Known limitations` are included in the docs site through their
-  `#region` comments. Links in them must be absolute (`https://almamun2b.github.io/…`).
+- The behavior contracts and known limitations are written in `docs/behavior-contracts.md` and
+  `docs/known-limitations.md`. The README stays short and links to them; do not copy them back into it.
 - `dist/` is build output — never source; do not edit or import from it.
 
 ## AI agent tooling (Claude Code)
 
 - **Agents** (`.claude/agents/`): `design-rules-auditor` — reviews `src/`/`test/`
-  changes against the invariants and the README contracts (run after non-trivial
+  changes against the invariants and the behavior contracts (run after non-trivial
   changes); `release-gate` — full pre-publish gate (run before any version bump
   or publish; never publishes itself).
 - **Skills** (`.claude/skills/`): `add-dialect` — project-authored recipe for
@@ -164,7 +164,7 @@ dual ESM+CJS). Details and layer boundaries: [ARCHITECTURE.md](./ARCHITECTURE.md
 1. `npm run verify` green.
 2. No `@prisma` imports anywhere; no new `dependencies`/`peerDependencies`.
 3. No database names in `src/core/` or `src/types/`.
-4. New public API re-exported from `src/index.ts`; README contracts updated if
+4. New public API re-exported from `src/index.ts`; `docs/behavior-contracts.md` updated if
    semantics changed.
 5. Behavior that depends on Prisma or a database has a test in `compat/`.
 6. New behavior has a unit test; new/changed projection shapes have a

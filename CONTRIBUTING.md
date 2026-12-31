@@ -28,9 +28,9 @@ Read [AGENTS.md](./AGENTS.md) (rules + review checklist) and
 3. **Types never lie** — projection changes must widen, never narrow below
    runtime truth, and need strict `Expect<Equal<A, B>>` assertions in
    `test/types/*.type-test.ts` (verified by `npm run typecheck`, not vitest).
-4. **Limitations are documented, not hidden** — open gaps live in the README
-   (`Known limitations`); do not extend one's code path, and when you fix one,
-   update the README and add a regression test in the same change.
+4. **Limitations are documented, not hidden** — open gaps live in
+   `docs/known-limitations.md`; do not extend one's code path, and when you fix one,
+   update that page and add a regression test in the same change.
 
 ## Where things live
 
@@ -47,8 +47,8 @@ Read [AGENTS.md](./AGENTS.md) (rules + review checklist) and
 - `dist/` is build output, never source — don't edit or import from it.
 
 Docs are single-sourced: design in ARCHITECTURE.md, working rules in AGENTS.md,
-behavior contracts and known limitations in the README. Behavior changes update
-the README "Behavior contracts" section in the same change.
+behavior contracts and known limitations in `docs/`. Behavior changes update
+`docs/behavior-contracts.md` in the same change.
 
 ## Working with AI agents (Claude Code)
 
@@ -97,7 +97,7 @@ Scope is free-form (`feat(dialects): …`); the type is what matters.
 Merging to `main` releases: the workflow verifies the code, then semantic-release computes the version from the
 commits, pushes the `v*` tag, publishes to npm with provenance and creates the GitHub release. Nobody runs
 `npm publish`. `package.json` on `main` is not bumped: the latest tag is the version. Semver applies to the
-exports of `src/index.ts` and to the README behavior contracts.
+exports of `src/index.ts` and to `docs/behavior-contracts.md`.
 
 ### One-time npm setup (trusted publishing, no token)
 

@@ -26,7 +26,7 @@ never run a real `npm publish`.
    intended release changes, and `package.json` on `main` is not bumped by
    the release bot (it lags the latest `v*` tag by design); a manual bump must
    not match any existing git tag (`git tag -l`).
-6. **Known limitations** — review the README `Known limitations` section. If
+6. **Known limitations** — review `docs/known-limitations.md`. If
    any HIGH-severity limitation (a type that lies, silent data-loss behavior)
    is still present, print a loud warning: per the design rules those block a
    release announcement; proceeding is a team decision, not a default.

@@ -222,15 +222,6 @@ export default defineConfig({
 
   markdown: {
     theme: { light: 'github-light-default', dark: 'github-dark-default' },
-    config(md) {
-      // The README links to the published site; inside the site those are local links.
-      md.core.ruler.push('local-site-links', (state) => {
-        for (const token of state.tokens.flatMap((block) => block.children ?? [])) {
-          const href = token.type === 'link_open' ? token.attrGet('href') : null;
-          if (href?.startsWith(SITE)) token.attrSet('href', `/${href.slice(SITE.length)}`);
-        }
-      });
-    },
   },
 
   vite: {
