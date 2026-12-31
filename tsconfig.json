@@ -16,5 +16,5 @@
   },
   "include": ["src", "test", "tsup.config.ts", "vitest.config.ts"],
   // Checked by examples/tsconfig.json: they use web APIs, which src/ must not.
-  "exclude": ["test/examples"]
+  "exclude": ["test/examples", "test/release"]
 }

@@ -42,12 +42,13 @@ in some cases; **low** = edge case.
 
 ### Releases and CI
 
-| #   | Severity | Finding                                                                                                                                                      |
-| --- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 12  | critical | Commit `9c8c553` is typed `docs:` but changes `src/`. It was never released, so the README described behavior that npm did not have                          |
-| 13  | high     | semantic-release pushes the tag before `npm publish` runs the checks. A failing check would leave a tag without a version, and a re-run does nothing         |
-| 14  | medium   | No CI job used the packed package, the claimed Node 18, or any Prisma client. No permissions were set, formatting was not checked, and actions were outdated |
-| 15  | medium   | The branch ruleset requires a pull request but no passing check: a red pull request can be merged and released                                               |
+| #   | Severity | Finding                                                                                                                                                        |
+| --- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 12  | critical | Commit `9c8c553` is typed `docs:` but changes `src/`. It was never released, so the README described behavior that npm did not have                            |
+| 13  | high     | semantic-release pushes the tag before `npm publish` runs the checks. A failing check would leave a tag without a version, and a re-run does nothing           |
+| 14  | medium   | No CI job used the packed package, the claimed Node 18, or any Prisma client. No permissions were set, formatting was not checked, and actions were outdated   |
+| 15  | medium   | The branch ruleset requires a pull request but no passing check: a red pull request can be merged and released                                                 |
+| 21  | high     | The release parser did not read `!`. A commit or a squashed pull request typed `feat!:` without a `BREAKING CHANGE:` footer released nothing, and CI passed it | `commit-analyzer` run on the real config: `feat!: x` gave no release |
 
 ### Documentation and search
 
@@ -112,6 +113,7 @@ databases for now. Prisma 7 is supported until June 2028, so there is time to se
 - [x] 11. Examples set a dialect, and the consequences are documented in the README, the guide, the FAQ and the demo
 - [x] 12. CI fails when `src/` changes without a releasing commit. The missing fixes ship with the next release
 - [x] 13. All checks run before the tag. The runbook is in CONTRIBUTING.md
+- [x] 21. The release parser uses the `conventionalcommits` preset, and a test runs it on the real config
 - [x] 14. CI jobs for the package, Node 18 to 26, Prisma 5, 6 and 7 on two databases, and five frameworks
 - [x] 16. The claim is corrected in the package, the README, the site and the source
 - [x] 17. All cursor examples use `id`
