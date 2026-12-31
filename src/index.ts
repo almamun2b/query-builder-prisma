@@ -2,14 +2,16 @@
  * query-builder-prisma
  *
  * Zero-coupling, fluent, fully type-safe query builder for any Prisma model
- * delegate. Works with every Prisma version (5/6/7/8 tested; future versions by
- * design) and every database Prisma supports. See ARCHITECTURE.md for the
- * architecture and AGENTS.md for the working rules.
+ * delegate. Works with Prisma Client 5, 6 and 7 (tested in `compat/`) on every
+ * database they support. Prisma 8 replaced `findMany`/`count` with a new query API
+ * and is not supported. See ARCHITECTURE.md and AGENTS.md.
  */
 
 // Core
-export { QueryBuilder, NoResultError } from './core/query-builder';
+export { QueryBuilder } from './core/query-builder';
 export type { QueryBuilderOptions } from './core/query-builder';
+export { NoResultError, QueryInputError } from './core/errors';
+export { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, MAX_SKIP } from './core/pagination';
 
 // Dialects
 export {
@@ -28,6 +30,7 @@ export type { ResolvedDialect } from './dialects/registry';
 export type {
   FindManyArgsOf,
   IncludeOf,
+  OmitOf,
   OrderByOf,
   OrderKeyOf,
   PrismaModelDelegate,
@@ -39,10 +42,12 @@ export type {
 } from './types/delegate';
 export type {
   ApplyInclude,
+  ApplyOmit,
   ApplyProjection,
   ApplySelect,
   BuiltArgsOf,
   FindResultOf,
+  FindRowOf,
   ProjectionArgs,
 } from './types/projection';
 
@@ -53,9 +58,11 @@ export type {
   CursorValue,
   CursorMeta,
   FilterInput,
+  PageNumberInput,
   PaginationMeta,
   PaginationMetaNoTotal,
   RangeBound,
   RangeInput,
+  SearchFieldOf,
   SortOrder,
 } from './types/public';

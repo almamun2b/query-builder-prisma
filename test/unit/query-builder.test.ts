@@ -373,7 +373,7 @@ describe('QueryBuilder cursor pagination', () => {
     await new QueryBuilder(delegate)
       .paginate({ page: 2, limit: 5 })
       .cursorPaginate({ limit: 7 })
-      .execute();
+      .executeWithCursor();
     expect(recorded.findManyArgs?.take).toBe(8);
     expect(recorded.findManyArgs?.skip).toBeUndefined();
   });
@@ -394,7 +394,7 @@ describe('QueryBuilder cursor pagination', () => {
     const { delegate, recorded } = createFakeDelegate(fakeRows(30));
     await new QueryBuilder(delegate)
       .cursorPaginate({ cursor: 'u25', direction: 'backward', limit: 10 })
-      .execute();
+      .executeWithCursor();
     expect(recorded.findManyArgs?.take).toBe(-11);
     expect(recorded.findManyArgs?.cursor).toEqual({ id: 'u25' });
     expect(recorded.findManyArgs?.skip).toBe(1);
@@ -493,17 +493,18 @@ describe('QueryBuilder cursor pagination', () => {
     ).rejects.toThrow('projection drops cursorField');
   });
 
-  it('strict mode makes hasPrevPage exact when the cursor sits on the first row', async () => {
+  it('strict mode reports a previous page when the cursor is the first row: that row precedes the page', async () => {
     const { delegate, recorded } = createFakeDelegate(fakeRows(30));
     const { meta } = await new QueryBuilder(delegate)
       .cursorPaginate({ cursor: 'u0', limit: 5, strict: true })
       .executeWithCursor();
-    expect(meta.hasPrevPage).toBe(false); // the optimistic path would claim true
+    expect(meta.hasPrevPage).toBe(true);
+    expect(meta.prevCursor).toBe('u1');
     expect(meta.hasNextPage).toBe(true);
     const probe = recorded.findManyCalls[1];
     expect(probe?.take).toBe(-1);
     expect(probe?.cursor).toEqual({ id: 'u0' });
-    expect(probe?.skip).toBe(1);
+    expect(probe?.skip).toBeUndefined(); // the cursor row itself counts
   });
 
   it('strict probe mirrors the query where and orderBy', async () => {
@@ -531,7 +532,7 @@ describe('QueryBuilder cursor pagination', () => {
 
   it('cursorType defaults to string: the cursor is passed through unchanged', async () => {
     const { delegate, recorded } = createFakeDelegate(fakeRows(30, 'number'));
-    await new QueryBuilder(delegate).cursorPaginate({ cursor: 5, limit: 3 }).execute();
+    await new QueryBuilder(delegate).cursorPaginate({ cursor: 5, limit: 3 }).executeWithCursor();
     expect(recorded.findManyArgs?.cursor).toEqual({ id: 5 });
   });
 
@@ -646,12 +647,12 @@ describe('QueryBuilder cursor pagination', () => {
       .cursorPaginate({ cursor: 'u5', limit: 3, strict: true })
       .executeWithCursor();
     const probe = recorded.findManyCalls[1];
-    expect(probe?.orderBy).toEqual({ email: 'desc' });
+    expect(probe?.orderBy).toEqual([{ email: 'desc' }, { id: 'desc' }]);
     expect(probe?.distinct).toEqual(['email']);
     expect(probe?.where).toEqual({ status: 'ACTIVE' });
     expect(probe?.take).toBe(-1);
     expect(probe?.cursor).toEqual({ id: 'u5' });
-    expect(probe?.skip).toBe(1);
+    expect(probe?.skip).toBeUndefined();
   });
 
   it('strict probe fetches only the cursor field, never a projection or include', async () => {
@@ -695,7 +696,7 @@ describe('QueryBuilder cursor pagination', () => {
     await new QueryBuilder(delegate)
       .custom({ cursor: { id: 'u9' }, skip: 4 })
       .cursorPaginate({ limit: 3 })
-      .execute();
+      .executeWithCursor();
     expect(recorded.findManyArgs?.cursor).toBeUndefined();
     expect(recorded.findManyArgs?.skip).toBeUndefined();
   });

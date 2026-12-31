@@ -71,3 +71,28 @@ new QueryBuilder(userDelegate).cursorPaginate({ cursor: nextCursor });
 
 // @ts-expect-error - unknown cursorType
 new QueryBuilder(userDelegate).cursorPaginate({ cursor: '1', cursorType: 'uuid' });
+
+// --- request values pass through without casts ---
+
+declare const param: string | null | undefined;
+new QueryBuilder(userDelegate)
+  .paginate({ page: param, limit: param })
+  .cursorPaginate({ cursor: param, limit: param })
+  .sortBy({ sortBy: param, allowed: ['id', 'email'] })
+  .range({ id: { from: null, to: 10n } });
+
+// a registered dialect name needs no cast
+new QueryBuilder(userDelegate, { dialect: 'my-future-db' });
+
+// --- search fields: a where key, or a dot path that starts with one ---
+
+interface KeyedDelegate extends PrismaModelDelegate {
+  findMany: (args?: { where?: { email?: string; profile?: object } }) => Promise<User[]>;
+  count: (args?: object) => Promise<number>;
+}
+declare const keyed: KeyedDelegate;
+new QueryBuilder(keyed).search({ searchText: param, fields: ['email', 'profile.bio'] });
+// @ts-expect-error - unknown field
+new QueryBuilder(keyed).search({ searchText: 'x', fields: ['emial'] });
+// @ts-expect-error - unknown relation in the path
+new QueryBuilder(keyed).search({ searchText: 'x', fields: ['profil.bio'] });

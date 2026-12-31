@@ -79,7 +79,7 @@ export function createFakeDelegate(rows: FakeRow[] = []): {
       const take = typeof args?.take === 'number' ? args.take : undefined;
 
       // Emulate Prisma cursor semantics: the cursor anchors AT the matching
-      // row, `skip: 1` excludes the cursor row, positive take walks forward,
+      // row, which is part of the result unless `skip: 1` excludes it; positive take walks forward,
       // negative take walks backward. Verified against a real Prisma client: the
       // rows come back in `orderBy` order (NOT reversed), so the nearest row to the
       // cursor is LAST and the farthest - the over-fetch row - is first.
@@ -92,9 +92,9 @@ export function createFakeDelegate(rows: FakeRow[] = []): {
           return [];
         }
         if (take !== undefined && take < 0) {
-          return rows.slice(0, anchor).slice(-Math.abs(take));
+          return rows.slice(0, anchor + 1 - skip).slice(-Math.abs(take));
         }
-        const after = rows.slice(anchor + Math.max(skip, 1));
+        const after = rows.slice(anchor + skip);
         return take !== undefined ? after.slice(0, take) : after;
       }
 

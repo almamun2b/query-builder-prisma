@@ -149,13 +149,12 @@ const _11: Expect<
   Equal<Awaited<typeof _countInclude>, (User & { posts: Post[]; _count: Record<string, number> })[]>
 > = true;
 
-// `_count` with a nested select resolves to the same wide-but-correct record
+// `_count` with a nested select names the counted relations, so the record is exact
 const _countSelect = new QueryBuilder(userDelegate)
   .include({ _count: { select: { posts: true } } })
   .execute();
-const _12: Expect<
-  Equal<Awaited<typeof _countSelect>, (User & { _count: Record<string, number> })[]>
-> = true;
+const _12: Expect<Equal<Awaited<typeof _countSelect>, (User & { _count: { posts: number } })[]>> =
+  true;
 
 // include without `_count` gains no `_count` key (no phantom fields)
 const _noCount = new QueryBuilder(userDelegate).include({ posts: true }).execute();
@@ -172,7 +171,7 @@ const _selectCountNested = new QueryBuilder(userDelegate)
   .select({ id: true, _count: { select: { posts: true } } })
   .execute();
 const _15: Expect<
-  Equal<Awaited<typeof _selectCountNested>, { id: string; _count: Record<string, number> }[]>
+  Equal<Awaited<typeof _selectCountNested>, { id: string; _count: { posts: number } }[]>
 > = true;
 
 // --- non-literal boolean flags make a key optional, never required ---
@@ -255,3 +254,54 @@ const _undefinedSelect = new QueryBuilder(userDelegate)
 const _26: Expect<Equal<Awaited<typeof _undefinedSelect>, { email: string }[]>> = true;
 const _maybe = new QueryBuilder(userDelegate).custom({ select: maybeSelect }).execute();
 const _27: Expect<Equal<Awaited<typeof _maybe>, { id: string }[]>> = true;
+
+// --- omit ---
+
+interface OmitDelegate extends PrismaModelDelegate {
+  findMany: (args?: UserFindArgs & { omit?: { [K in keyof User]?: boolean } }) => Promise<User[]>;
+  count: (args?: { where?: Record<string, unknown> }) => Promise<number>;
+}
+declare const omitDelegate: OmitDelegate;
+
+const _omit = new QueryBuilder(omitDelegate).omit({ email: true, name: false }).execute();
+const _om1: Expect<Equal<Awaited<typeof _omit>, Omit<User, 'email'>[]>> = true;
+
+// a non-literal flag may or may not omit: the key stays, optional
+declare const looseOmit: { email: boolean };
+const _omitLoose = new QueryBuilder(omitDelegate).omit(looseOmit).execute();
+const _om2: Expect<Equal<Awaited<typeof _omitLoose>[number]['email'], string | undefined>> = true;
+
+// omit combines with include in either order
+const _omitInclude = new QueryBuilder(omitDelegate)
+  .omit({ email: true })
+  .include({ profile: { select: { bio: true } } })
+  .firstOrThrow();
+const _om3: Expect<Equal<'email' extends keyof Awaited<typeof _omitInclude> ? 1 : 0, 0>> = true;
+const _om4: Expect<Equal<Awaited<typeof _omitInclude>['profile'] & null, null>> = true;
+
+// a later select replaces the omit, a later omit replaces the select
+const _omitThenSelect = new QueryBuilder(omitDelegate)
+  .omit({ id: true })
+  .select({ id: true })
+  .execute();
+const _om5: Expect<Equal<Awaited<typeof _omitThenSelect>, { id: string }[]>> = true;
+const _selectThenOmit = new QueryBuilder(omitDelegate)
+  .select({ id: true })
+  .omit({ id: true })
+  .execute();
+const _om6: Expect<Equal<Awaited<typeof _selectThenOmit>, Omit<User, 'id'>[]>> = true;
+
+// .omit() beats a custom() select, as at runtime
+const _omitCustom = new QueryBuilder(omitDelegate)
+  .omit({ id: true })
+  .custom({ select: { id: true } })
+  .execute();
+const _om7: Expect<Equal<Awaited<typeof _omitCustom>, Omit<User, 'id'>[]>> = true;
+
+// buildArgs() carries the literal omit for the passthrough
+const _omitArgs = new QueryBuilder(omitDelegate).omit({ email: true }).buildArgs();
+const _om8: Expect<Equal<(typeof _omitArgs)['omit'], { email: true }>> = true;
+
+// a delegate without `omit` (Prisma 5) refuses the call
+// @ts-expect-error - no omit in the delegate's args
+new QueryBuilder(userDelegate).omit({ email: true });

@@ -14,9 +14,9 @@ export interface DialectCapabilities {
    */
   caseInsensitiveMode: boolean;
   /**
-   * The database's default collation makes `contains` case-insensitive without
-   * any extra argument (mysql, mariadb, sqlserver). For sqlite this is `false`:
-   * ASCII `LIKE` is case-sensitive there, and Prisma offers no `mode`.
+   * A bare `contains` is already case-insensitive without any extra argument: through the
+   * default collation on mysql, mariadb and sqlserver, and through `LIKE` on sqlite (ASCII
+   * letters only). Informational: no builder method reads it.
    */
   caseInsensitiveCollation: boolean;
 }
@@ -27,7 +27,7 @@ export const DIALECT_CAPABILITIES = {
   cockroachdb: { caseInsensitiveMode: true, caseInsensitiveCollation: false },
   mysql: { caseInsensitiveMode: false, caseInsensitiveCollation: true },
   mariadb: { caseInsensitiveMode: false, caseInsensitiveCollation: true },
-  sqlite: { caseInsensitiveMode: false, caseInsensitiveCollation: false },
+  sqlite: { caseInsensitiveMode: false, caseInsensitiveCollation: true },
   sqlserver: { caseInsensitiveMode: false, caseInsensitiveCollation: true },
   mongodb: { caseInsensitiveMode: true, caseInsensitiveCollation: false },
   /**

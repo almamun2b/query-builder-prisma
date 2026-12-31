@@ -1,25 +1,26 @@
 import type {
   FindManyArgsOf,
   IncludeOf,
+  OmitOf,
   OrderByOf,
   OrderKeyOf,
   PrismaModelDelegate,
-  RowElementOf,
   SelectOf,
-  WhereKeyOf,
   WhereOf,
 } from '../types/delegate';
-import type { ApplyProjection, BuiltArgsOf, FindResultOf } from '../types/projection';
+import type { BuiltArgsOf, FindResultOf, FindRowOf } from '../types/projection';
 import type {
   CursorDirection,
   CursorMeta,
   CursorType,
   CursorValue,
   FilterInput,
+  PageNumberInput,
   PaginationMeta,
   PaginationMetaNoTotal,
   RangeBound,
   RangeInput,
+  SearchFieldOf,
   SortOrder,
 } from '../types/public';
 import {
@@ -38,11 +39,13 @@ import {
   toNumber,
   toCursorArgs,
   toOffsetArgs,
+  withTieBreaker,
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_SIZE,
   MAX_SKIP,
 } from './pagination';
 import type { ExactCursorFlags } from './pagination';
+import { NoResultError, QueryInputError } from './errors';
 import { resolveDialect } from '../dialects/registry';
 import type { Dialect } from '../dialects/capabilities';
 
@@ -52,12 +55,13 @@ export interface QueryBuilderOptions<D extends PrismaModelDelegate> {
   initialArgs?: FindManyArgsOf<D> | undefined;
   /**
    * Per-builder dialect override. When omitted: global `configQueryBuilder()`
-   * config → registered auto-detector → `'universal'` (always-valid args).
+   * config → registered auto-detector → `'universal'` (always-valid args). Names added with
+   * `registerDialect()` are accepted too.
    */
-  dialect?: Dialect | undefined;
+  dialect?: Dialect | (string & {}) | undefined;
   /**
    * Throw on out-of-range pagination input instead of clamping silently:
-   * limits outside `[1, 1000]`, pages below 1, or a computed `skip` beyond
+   * limits outside `[1, 1000]`, pages below 1, fractions, or a computed `skip` beyond
    * `MAX_SKIP`. Defaults to clamping.
    */
   strictNumbers?: boolean | undefined;
@@ -75,11 +79,20 @@ type MetaOf<O extends { includeTotal?: boolean }> = 'includeTotal' extends keyof
       : PaginationMeta | PaginationMetaNoTotal
   : PaginationMeta;
 
-/** `TArgs` without any projection: explicit `select`/`include` and `custom()`-sourced ones. */
-type ExplicitProjection<TArgs> = Omit<
+/** `TArgs` after `.select()`: it replaces every other projection. */
+type WithSelect<TArgs, S> = Omit<
+  TArgs,
+  'select' | 'include' | 'omit' | 'customSelect' | 'customInclude'
+> & { select: S };
+
+/** `TArgs` after `.include()`: replaces a select, keeps an `.omit()`. */
+type WithInclude<TArgs, I> = Omit<
   TArgs,
   'select' | 'include' | 'customSelect' | 'customInclude'
->;
+> & { include: I };
+
+/** `TArgs` after `.omit()`: replaces a select, keeps an include of either source. */
+type WithOmit<TArgs, O> = Omit<TArgs, 'select' | 'omit' | 'customSelect'> & { omit: O };
 
 /**
  * `TArgs` after `.custom(C)`, mirroring `resolveProjection()`: a literal `select`/`include` in `C`
@@ -92,7 +105,9 @@ type WithCustom<TArgs, C> = TArgs extends { select: unknown } | { include: unkno
   : C extends { select: infer S }
     ? [NonNullable<S>] extends [never]
       ? WithCustomInclude<TArgs, C>
-      : Omit<TArgs, 'customSelect' | 'customInclude'> & { customSelect: NonNullable<S> }
+      : TArgs extends { omit: unknown }
+        ? WithCustomInclude<TArgs, C>
+        : Omit<TArgs, 'customSelect' | 'customInclude'> & { customSelect: NonNullable<S> }
     : WithCustomInclude<TArgs, C>;
 
 type WithCustomInclude<TArgs, C> = C extends { include: infer I }
@@ -108,14 +123,14 @@ type Paging = OffsetPaging | CursorPaging;
 
 interface OffsetPaging {
   kind: 'offset';
-  page: number;
-  limit: number;
+  page: number | string;
+  limit: number | string;
 }
 
 interface CursorPaging {
   kind: 'cursor';
   cursor: CursorValue | undefined;
-  limit: number | undefined;
+  limit: number | string | undefined;
   direction: CursorDirection;
   field: string;
   strict: boolean;
@@ -125,21 +140,13 @@ function describeType(value: unknown): string {
   return Array.isArray(value) ? 'an array' : typeof value;
 }
 
-/** Thrown by {@link QueryBuilder.firstOrThrow} when no row matched. */
-export class NoResultError extends Error {
-  constructor() {
-    super('Query returned no rows');
-    this.name = 'NoResultError';
-  }
-}
-
 /**
  * Generic, reusable and fully type-safe query builder for any Prisma model
- * delegate, on every Prisma version (see ARCHITECTURE.md).
+ * delegate: Prisma Client 5, 6 and 7 (see ARCHITECTURE.md).
  *
  * All option types (`where`, `select`, `include`, `orderBy`, ...) are inferred
  * structurally from the delegate passed to the constructor — nothing is imported
- * from Prisma, so no Prisma upgrade can ever break this class.
+ * from Prisma, so the class depends only on the `findMany` + `count` call shape.
  *
  * The result type of `execute()` is narrowed by `.select()` / `.include()` via a
  * structural projection engine, mirroring Prisma's own behaviour.
@@ -159,7 +166,7 @@ export class NoResultError extends Error {
  */
 export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
   private readonly delegate: D;
-  private readonly dialect: Dialect | undefined;
+  private readonly dialect: string | undefined;
   private readonly strictNumbers: boolean;
   private readonly andConditions: object[] = [];
   private customArgs: Record<string, unknown> = {};
@@ -179,11 +186,12 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
   private orderByArg: object | undefined;
   private selectArg: object | undefined;
   private includeArg: object | undefined;
-  private page: number | undefined;
-  private limit: number | undefined;
+  private omitArg: object | undefined;
+  private page: number | string | undefined;
+  private limit: number | string | undefined;
   private cursorActive = false;
   private cursor: CursorValue | undefined;
-  private cursorLimit: number | undefined;
+  private cursorLimit: number | string | undefined;
   private cursorDirection: CursorDirection = 'forward';
   private cursorField: string = 'id';
   private cursorStrict = false;
@@ -209,20 +217,26 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
   }
 
   /**
-   * Case-insensitive `contains` across the provided string fields. No condition
-   * is added when `searchText` is empty or whitespace-only.
+   * `contains` across the provided string fields, OR-ed together. No condition
+   * is added when `searchText` is empty or whitespace-only. A dot path reaches a to-one
+   * relation (`'profile.bio'`).
    *
    * Dialect-aware: adds `mode: 'insensitive'` only where Prisma accepts it (see
    * `caseInsensitiveMode` in `src/dialects/capabilities.ts`); everywhere else
-   * the bare `contains` relies on the database's collation, and where that is
-   * ASCII-only matching stays case-sensitive — Prisma offers no alternative
-   * there.
+   * the bare `contains` relies on the database's collation. Configure the dialect: without one
+   * the match is case-SENSITIVE on databases that need `mode`.
    */
-  search(params: { searchText?: string | undefined; fields: WhereKeyOf<D>[] }): this {
+  search(params: {
+    searchText?: string | null | undefined;
+    fields: readonly SearchFieldOf<D>[];
+  }): this {
     const raw: unknown = params.searchText;
     if (raw !== undefined && raw !== null && typeof raw !== 'string') {
       // e.g. Express `?q=a&q=b` -> array. Silently dropping it would widen the query.
-      throw new Error(`search(): searchText must be a string, got ${describeType(raw)}.`);
+      throw new QueryInputError(
+        'searchText',
+        `search(): searchText must be a string, got ${describeType(raw)}.`,
+      );
     }
     const text = raw?.trim();
     const fields = params.fields;
@@ -235,7 +249,12 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
           if (capabilities.caseInsensitiveMode) {
             match.mode = 'insensitive';
           }
-          return { [field]: match };
+          const condition = expandDotPath(field, match);
+          if (Object.keys(condition).length === 0) {
+            // An empty OR arm matches every row.
+            throw new Error('search(): a field name is empty.');
+          }
+          return condition;
         }),
       });
     }
@@ -259,19 +278,19 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
 
   /**
    * Adds `gte`/`lte` range conditions. Keys may be dot-paths to reach relations
-   * or nested objects (e.g. `'avatar.size'`). Bounds left `undefined` are
+   * or nested objects (e.g. `'avatar.size'`). Bounds left `undefined` or `null` are
    * skipped; a field is only added when at least one bound is present.
    */
   range(ranges: Record<string, RangeInput>): this {
-    for (const [path, bound] of Object.entries(ranges)) {
+    for (const [path, bound] of Object.entries(ranges ?? {})) {
       if (bound === undefined || bound === null) {
         continue;
       }
       const condition: Record<string, RangeBound> = {};
-      if (bound.from !== undefined) {
+      if (bound.from !== undefined && bound.from !== null) {
         condition.gte = bound.from;
       }
-      if (bound.to !== undefined) {
+      if (bound.to !== undefined && bound.to !== null) {
         condition.lte = bound.to;
       }
       if (Object.keys(condition).length > 0) {
@@ -300,14 +319,45 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
    * Sets `orderBy` from a single key. No-op when `sortBy` is not provided.
    * Dot paths expand like `.range()` (`'avatar.size'` → `{ avatar: { size } }`).
    * For multi-key or nested relation sorts use {@link orderBy}.
+   *
+   * When `sortBy` comes from a request, pass `allowed`: a field outside that list throws a
+   * {@link QueryInputError} instead of letting the client order by any column or relation.
+   * `sortOrder` must be `'asc'` or `'desc'`; missing or empty means `'desc'`.
    */
-  sortBy(params: { sortBy?: OrderKeyOf<D> | (string & {}); sortOrder?: SortOrder }): this {
-    const { sortBy, sortOrder = 'desc' } = params;
-    if (sortBy) {
-      const expanded = expandDotPath(sortBy, sortOrder);
-      if (Object.keys(expanded).length > 0) {
-        this.orderByArg = expanded;
-      }
+  sortBy(params: {
+    sortBy?: OrderKeyOf<D> | (string & {}) | null | undefined;
+    sortOrder?: SortOrder | null | undefined;
+    allowed?: readonly (OrderKeyOf<D> | (string & {}))[] | undefined;
+  }): this {
+    const field: unknown = params.sortBy;
+    if (field === undefined || field === null || field === '') {
+      return this;
+    }
+    if (typeof field !== 'string') {
+      // e.g. Express `?sort=a&sort=b` -> array.
+      throw new QueryInputError(
+        'sortBy',
+        `sortBy(): sortBy must be a string, got ${describeType(field)}.`,
+      );
+    }
+    if (params.allowed && !params.allowed.includes(field)) {
+      throw new QueryInputError(
+        'sortBy',
+        `sortBy(): "${field}" is not a sortable field. Allowed: ${params.allowed.join(', ')}.`,
+      );
+    }
+    const order: unknown = params.sortOrder || 'desc';
+    if (order !== 'asc' && order !== 'desc') {
+      throw new QueryInputError(
+        'sortOrder',
+        `sortBy(): sortOrder must be "asc" or "desc", got ${
+          typeof order === 'string' ? `"${order}"` : describeType(order)
+        }.`,
+      );
+    }
+    const expanded = expandDotPath(field, order);
+    if (Object.keys(expanded).length > 0) {
+      this.orderByArg = expanded;
     }
     return this;
   }
@@ -322,8 +372,11 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
     return this;
   }
 
-  /** Configures `skip`/`take` from a 1-based page number and page size. */
-  paginate(params: { page?: number; limit?: number }): this {
+  /**
+   * Configures `skip`/`take` from a 1-based page number and page size. Numeric strings are
+   * accepted, so query-string values can be passed as they are.
+   */
+  paginate(params: { page?: PageNumberInput; limit?: PageNumberInput }): this {
     this.assertPage(params.page);
     this.assertLimit(params.limit);
     this.page = params.page ?? 1;
@@ -344,25 +397,28 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
    *   cursor comes back from a query string. Default `'string'` = pass through unchanged.
    *   An unconvertible cursor throws here, before any query is sent.
    * - `direction` walks `'forward'` (next) or `'backward'` (previous).
-   * - `cursorField` is the unique, sequential column to seek on (default `id`).
-   *   Pair it with a matching {@link sortBy} for stable ordering.
+   * - `cursorField` is the unique column that identifies a row (default `id`). It does not have
+   *   to be the sort column: keep `id` and sort by anything. When the sort does not contain it,
+   *   it is appended as a tie-breaker, so rows with equal sort values are never skipped or
+   *   repeated.
    * - `strict` spends one extra 1-row probe query to make `hasNextPage` /
-   *   `hasPrevPage` exact instead of optimistic.
+   *   `hasPrevPage` exact instead of optimistic when the cursor row was deleted or no longer
+   *   matches the filters.
    *
    * Takes precedence over {@link paginate} when both are set.
    */
   cursorPaginate(params: {
     cursor?: CursorValue | null | undefined;
-    cursorType?: CursorType;
-    limit?: number;
-    direction?: CursorDirection;
-    cursorField?: OrderKeyOf<D> | (string & {});
-    strict?: boolean;
+    cursorType?: CursorType | undefined;
+    limit?: PageNumberInput;
+    direction?: CursorDirection | undefined;
+    cursorField?: OrderKeyOf<D> | (string & {}) | undefined;
+    strict?: boolean | undefined;
   }): this {
     this.assertLimit(params.limit);
     this.cursorActive = true;
     this.cursor = coerceCursor(params.cursor, params.cursorType ?? 'string');
-    this.cursorLimit = params.limit;
+    this.cursorLimit = params.limit ?? undefined;
     this.cursorDirection = params.direction ?? 'forward';
     this.cursorField = params.cursorField ?? 'id';
     this.cursorStrict = params.strict ?? false;
@@ -372,7 +428,7 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
   /**
    * Returns an independent copy of this builder: same filters, sorting, pagination, custom args,
    * projection and cursor settings, sharing no mutable state. Use it to branch one base query
-   * into several (`base.clone().filter(...)`). {@link select}, {@link include} and a
+   * into several (`base.clone().filter(...)`). {@link select}, {@link include}, {@link omit} and a
    * {@link custom} call carrying a projection clone for you.
    */
   clone(): QueryBuilder<D, TArgs> {
@@ -388,6 +444,7 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
     copy.orderByArg = this.orderByArg;
     copy.selectArg = this.selectArg;
     copy.includeArg = this.includeArg;
+    copy.omitArg = this.omitArg;
     copy.page = this.page;
     copy.limit = this.limit;
     copy.cursorActive = this.cursorActive;
@@ -401,18 +458,19 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
 
   /**
    * Projects fields with Prisma `select`. The result type of `execute()` is
-   * narrowed to exactly the selected shape. Clears any active `.include()`.
+   * narrowed to exactly the selected shape. Clears any active `.include()`/`.omit()`.
    *
    * Returns a NEW builder (the type changes, so the original must not alias it): keep using
    * the returned value. The builder you called it on is left untouched.
    */
   select<TSelect extends SelectOf<D>>(
     select: TSelect,
-  ): QueryBuilder<D, ExplicitProjection<TArgs> & { select: TSelect }> {
+  ): QueryBuilder<D, WithSelect<TArgs, TSelect>> {
     const next = this.clone();
     next.selectArg = select;
     next.includeArg = undefined;
-    return next as unknown as QueryBuilder<D, ExplicitProjection<TArgs> & { select: TSelect }>;
+    next.omitArg = undefined;
+    return next as unknown as QueryBuilder<D, WithSelect<TArgs, TSelect>>;
   }
 
   /**
@@ -423,11 +481,25 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
    */
   include<TInclude extends IncludeOf<D>>(
     include: TInclude,
-  ): QueryBuilder<D, ExplicitProjection<TArgs> & { include: TInclude }> {
+  ): QueryBuilder<D, WithInclude<TArgs, TInclude>> {
     const next = this.clone();
     next.includeArg = include;
     next.selectArg = undefined;
-    return next as unknown as QueryBuilder<D, ExplicitProjection<TArgs> & { include: TInclude }>;
+    return next as unknown as QueryBuilder<D, WithInclude<TArgs, TInclude>>;
+  }
+
+  /**
+   * Leaves fields out with Prisma `omit` (Prisma 6 and later): the result type loses exactly those
+   * fields. Combines with `.include()`; clears any active `.select()`, because Prisma rejects
+   * the two together.
+   *
+   * Returns a NEW builder, like {@link select}: keep using the returned value.
+   */
+  omit<TOmit extends OmitOf<D>>(omit: TOmit): QueryBuilder<D, WithOmit<TArgs, TOmit>> {
+    const next = this.clone();
+    next.omitArg = omit;
+    next.selectArg = undefined;
+    return next as unknown as QueryBuilder<D, WithOmit<TArgs, TOmit>>;
   }
 
   /**
@@ -466,7 +538,11 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
     return target as unknown as QueryBuilder<D, WithCustom<TArgs, C>>;
   }
 
-  /** The fully assembled `findMany` args. Useful for debugging or reuse. */
+  /**
+   * The fully assembled `findMany` args. Useful for debugging or for the passthrough
+   * `prisma.user.findMany(qb.buildArgs())`. In cursor mode `take` is one row more than the page
+   * size: that row tells {@link executeWithCursor} whether another page exists.
+   */
   buildArgs(): BuiltArgsOf<D, TArgs> {
     return this.compose(this.currentPaging()) as BuiltArgsOf<D, TArgs>;
   }
@@ -476,23 +552,32 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
    *
    * Tip: for 100% Prisma-native inference you can always run the passthrough
    * `prisma.user.findMany(qb.buildArgs())` — same args, Prisma's own overloads.
+   *
+   * Throws when cursor pagination is configured: the raw rows would include the one-row
+   * over-fetch. Use {@link executeWithCursor}.
    */
   async execute(): Promise<FindResultOf<D, TArgs>> {
+    if (this.cursorActive) {
+      throw new Error(
+        'execute() would return one row more than the page: this builder has cursor pagination ' +
+          'configured via cursorPaginate(). Use executeWithCursor() instead.',
+      );
+    }
     return (await this.callFindMany(this.buildArgs())) as FindResultOf<D, TArgs>;
   }
 
   /** Executes the query and returns the first row, or `null` when none matched. */
-  async first(): Promise<ApplyProjection<RowElementOf<D>, TArgs> | null> {
+  async first(): Promise<FindRowOf<D, TArgs> | null> {
     const args = this.compose(undefined);
     args.take = 1;
     delete args.skip;
     delete args.cursor;
     const rows = (await this.callFindMany(args)) as unknown[];
-    return (rows[0] ?? null) as ApplyProjection<RowElementOf<D>, TArgs> | null;
+    return (rows[0] ?? null) as FindRowOf<D, TArgs> | null;
   }
 
   /** Like {@link first}, but throws {@link NoResultError} when nothing matched. */
-  async firstOrThrow(): Promise<ApplyProjection<RowElementOf<D>, TArgs>> {
+  async firstOrThrow(): Promise<FindRowOf<D, TArgs>> {
     const row = await this.first();
     if (row === null) {
       throw new NoResultError();
@@ -516,7 +601,8 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
    *
    * Throws when cursor pagination is configured — offset meta cannot describe a
    * seek query, and the cursor over-fetch row would leak into `data`.
-   * Use {@link executeWithCursor} instead.
+   * Use {@link executeWithCursor} instead. Also throws when `distinct` is set and a total is
+   * requested: Prisma's `count` cannot apply `distinct`, so the total would be too high.
    */
   async executeWithMeta(): Promise<{ meta: PaginationMeta; data: FindResultOf<D, TArgs> }>;
   async executeWithMeta<O extends { includeTotal?: boolean }>(
@@ -529,6 +615,14 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
       throw new Error(
         'executeWithMeta() is offset-mode only: this builder has cursor pagination ' +
           'configured via cursorPaginate(). Use executeWithCursor() instead.',
+      );
+    }
+    const { distinct } = this.customArgs;
+    const hasDistinct = Array.isArray(distinct) ? distinct.length > 0 : Boolean(distinct);
+    if (hasDistinct && opts?.includeTotal !== false) {
+      throw new Error(
+        'executeWithMeta() cannot report a correct total for a distinct query: count() ignores ' +
+          'distinct. Pass { includeTotal: false }, or run execute() and count the groups yourself.',
       );
     }
     const page = this.page ?? 1;
@@ -569,21 +663,21 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
     const hadCursor = paging.cursor !== undefined;
     const mainArgs = this.compose(paging);
 
-    // Strict mode spends one extra 1-row probe query to make the optimistic
-    // opposite edge exact: forward pages probe the row before the cursor,
-    // backward pages the row after it. The probe is the main query with the
-    // seek replaced, so it inherits `where`, `orderBy` and `distinct` from every
-    // source - Prisma positions the cursor within the query's own order and
-    // filters - and fetches only the cursor field. It runs in parallel.
+    // Strict mode spends one extra 1-row probe query to make the optimistic opposite edge exact.
+    // The page starts right after (or before) the cursor row, so the opposite page exists when any
+    // row lies AT or beyond the cursor: the probe seeks from the cursor away from the page and does
+    // not skip the cursor row itself. It is the main query with the seek replaced, so it inherits
+    // `where`, `orderBy` and `distinct` from every source, fetches only the cursor field and runs
+    // in parallel.
     let probeArgs: Record<string, unknown> | undefined;
     if (paging.strict && hadCursor) {
       probeArgs = {
         ...mainArgs,
         take: paging.direction === 'forward' ? -1 : 1,
         cursor: { [paging.field]: paging.cursor },
-        skip: 1,
         select: { [paging.field]: true },
       };
+      delete probeArgs.skip;
       delete probeArgs.include;
       delete probeArgs.omit;
     }
@@ -648,7 +742,11 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
     if (this.orderByArg) {
       args.orderBy = this.orderByArg;
     }
-    Object.assign(args, this.resolveProjection());
+    const projection = this.resolveProjection();
+    if (projection.select) {
+      delete args.omit; // Prisma rejects `omit` next to `select`.
+    }
+    Object.assign(args, projection);
 
     if (paging?.kind === 'cursor') {
       // Cursor mode owns cursor/skip/take: raw `custom()` leftovers must not leak in.
@@ -661,6 +759,9 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
         cursorField: paging.field,
       });
       args.take = cursorArgs.take;
+      if (args.orderBy) {
+        args.orderBy = withTieBreaker(args.orderBy, paging.field);
+      }
       if (cursorArgs.cursor) {
         args.cursor = cursorArgs.cursor;
       }
@@ -690,34 +791,41 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
   }
 
   /** strictNumbers: out-of-range limits throw instead of clamping. */
-  private assertLimit(limit: number | undefined): void {
-    if (!this.strictNumbers || limit === undefined) {
+  private assertLimit(limit: PageNumberInput): void {
+    if (!this.strictNumbers || limit === undefined || limit === null) {
       return;
     }
     const n = toNumber(limit);
-    if (!Number.isFinite(n) || n < 1 || n > MAX_PAGE_SIZE) {
-      throw new Error(`strictNumbers: limit ${String(limit)} is outside [1, ${MAX_PAGE_SIZE}].`);
+    if (!Number.isInteger(n) || n < 1 || n > MAX_PAGE_SIZE) {
+      throw new QueryInputError(
+        'limit',
+        `strictNumbers: limit ${String(limit)} is not a whole number in [1, ${MAX_PAGE_SIZE}].`,
+      );
     }
   }
 
-  private assertPage(page: number | undefined): void {
-    if (!this.strictNumbers || page === undefined) {
+  private assertPage(page: PageNumberInput): void {
+    if (!this.strictNumbers || page === undefined || page === null) {
       return;
     }
     const n = toNumber(page);
-    if (!Number.isFinite(n) || n < 1) {
-      throw new Error(`strictNumbers: page ${String(page)} must be a finite number >= 1.`);
+    if (!Number.isInteger(n) || n < 1) {
+      throw new QueryInputError(
+        'page',
+        `strictNumbers: page ${String(page)} must be a whole number >= 1.`,
+      );
     }
   }
 
   /** strictNumbers: a computed skip beyond MAX_SKIP throws. */
-  private assertSkipCap(page: number, limit: number): void {
+  private assertSkipCap(page: number | string, limit: number | string): void {
     if (!this.strictNumbers) {
       return;
     }
     const skip = (clampPage(page) - 1) * clampLimit(limit);
     if (skip > MAX_SKIP) {
-      throw new Error(
+      throw new QueryInputError(
+        'page',
         `strictNumbers: computed skip ${String(skip)} exceeds the ${String(MAX_SKIP)} cap — ` +
           'use cursor pagination for deep pages.',
       );
@@ -726,35 +834,35 @@ export class QueryBuilder<D extends PrismaModelDelegate, TArgs = object> {
 
   /** A projection without the cursor field would derive cursors from `undefined`. */
   private assertCursorFieldProjected(field: string): void {
-    const select = this.resolveProjection().select as Record<string, unknown> | undefined;
-    const omit = this.customArgs.omit as Record<string, unknown> | undefined;
+    const projection = this.resolveProjection();
+    const select = projection.select as Record<string, unknown> | undefined;
+    const omit = (projection.omit ?? (select ? undefined : this.customArgs.omit)) as
+      Record<string, unknown> | undefined;
     if ((select && !select[field]) || omit?.[field] === true) {
       throw new Error(
         `executeWithCursor(): the projection drops cursorField "${field}", so page ` +
-          'cursors would be built from undefined. Keep the field in .select() (or out of omit) or remove the projection.',
+          'cursors would be built from undefined. Keep the field in .select() (or out of .omit()) or remove the projection.',
       );
     }
   }
 
   /**
-   * The one projection that reaches Prisma. Precedence, independent of call order:
-   * explicit `.select()` > explicit `.include()` > a `select` from `custom()`/`initialArgs`,
-   * then an `include` from the same sources. Never both keys.
+   * The one projection that reaches Prisma. Precedence, independent of call order: explicit
+   * `.select()` > explicit `.include()`/`.omit()` (which combine) > a `select` from
+   * `custom()`/`initialArgs`, then an `include` from the same sources. `select` is never sent
+   * next to `include` or `omit`: Prisma rejects that.
    */
-  private resolveProjection(): { select?: object; include?: object } {
-    if (this.selectArg) {
-      return { select: this.selectArg };
+  private resolveProjection(): { select?: object; include?: object; omit?: object } {
+    const isExplicit = this.includeArg !== undefined || this.omitArg !== undefined;
+    const select = this.selectArg ?? (isExplicit ? undefined : this.customSelect);
+    if (select) {
+      return { select };
     }
-    if (this.includeArg) {
-      return { include: this.includeArg };
-    }
-    if (this.customSelect) {
-      return { select: this.customSelect };
-    }
-    if (this.customInclude) {
-      return { include: this.customInclude };
-    }
-    return {};
+    const include = this.includeArg ?? this.customInclude;
+    return {
+      ...(include && { include }),
+      ...(this.omitArg && { omit: this.omitArg }),
+    };
   }
 
   private buildWhere(): object | undefined {
